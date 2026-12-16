@@ -34,16 +34,21 @@ namespace PCInfo.App
 
             // 새 센서나 기기를 추가할 때는 여기에 등록한다
             var store = new MetricStore();
+            var diskSpace = new DiskSpaceProvider();
             using (var scheduler = new Scheduler(
                 store,
-                [new CpuProvider(), new MemoryProvider()],
+                [
+                    new CpuProvider(), new MemoryProvider(),
+                    new GpuProvider(), new GpuTemperatureProvider(),
+                    diskSpace, new DiskActivityProvider()
+                ],
                 [
                     new BluetoothDeviceProvider(),
                     new LofreeDeviceProvider(),
                     new XboxWiredDeviceProvider()
                 ]))
             {
-                Application.Run(new Form1(store, scheduler));
+                Application.Run(new Form1(store, scheduler, diskSpace.Drives));
             }
 
             Log.Info("프로그램 종료");

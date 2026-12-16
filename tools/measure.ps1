@@ -9,6 +9,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+Add-Type -Namespace Native -Name Api -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(System.IntPtr h, out ulong c);
+'@
+
+# 프로세스의 CPU 시간은 15.6ms 단위로 집계되어, 잠깐씩 깨어나는 프로그램은
+# 실제보다 훨씬 작거나 크게 나온다. 그래서 CPU 사이클을 센다.
+function Get-Cycles($process) {
+    [uint64] $cycles = 0
+    if (-not [Native.Api]::QueryProcessCycleTime($process.Handle, [ref] $cycles)) {
+        throw 'Could not read the cycle count.'
+    }
+    $cycles
+}
+
+$hz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed * 1e6
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $app = Start-Process $Exe -PassThru
 
@@ -23,19 +41,23 @@ try {
     $windowMs = $watch.ElapsedMilliseconds
 
     if ($Minimized) {
-        Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);'
         Start-Sleep 2
-        [void][Native.Window]::ShowWindow($app.MainWindowHandle, 6)
+        [void][Native.Api]::ShowWindow($app.MainWindowHandle, 6)
     }
 
     Start-Sleep $WarmupSeconds
     $app.Refresh()
-    $cpuStart = $app.TotalProcessorTime
+    $start = Get-Cycles $app
     $watch.Restart()
     Start-Sleep $Seconds
     $app.Refresh()
 
-    $core = ($app.TotalProcessorTime - $cpuStart).TotalSeconds / $watch.Elapsed.TotalSeconds * 100
+    $core = ((Get-Cycles $app) - $start) / $hz / $watch.Elapsed.TotalSeconds * 100
+
+    # 측정하는 동안 누군가 창을 조작했으면 결과를 쓸 수 없다
+    if ([Native.Api]::IsIconic($app.MainWindowHandle) -ne [bool] $Minimized) {
+        throw 'The window state changed during the measurement.'
+    }
 
     [pscustomobject]@{
         WindowMs         = $windowMs

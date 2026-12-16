@@ -17,6 +17,18 @@ namespace PCInfo.App
         private readonly Label ramDetailLabel = CreateLabel("", Theme.Small, 22, Theme.SubText);
         private readonly MeterBar ramBar = new();
 
+        private readonly Label gpuUsageLabel = CreateLabel("측정 중...", Theme.Number, 42);
+        private readonly Label gpuDetailLabel = CreateLabel("", Theme.Small, 22, Theme.SubText);
+        private readonly MeterBar gpuBar = new();
+
+        private readonly Label diskUsageLabel = CreateLabel("측정 중...", Theme.Number, 42);
+        private readonly Label diskDetailLabel = CreateLabel(
+            "가장 바쁜 디스크 기준", Theme.Small, 22, Theme.SubText);
+        private readonly MeterBar diskBar = new();
+
+        // 드라이브별 용량 표시
+        private readonly List<(string Drive, Label Label, MeterBar Bar)> driveRows = new();
+
         // 무선 기기, 시스템, 디스크 목록
         private readonly Label deviceCountLabel = CreateLabel("", Theme.Small, 22, Theme.SubText);
         private readonly TableLayoutPanel deviceList = CreateList();
@@ -39,7 +51,8 @@ namespace PCInfo.App
         private bool isSessionLocked;
         private bool isSuspended;
 
-        public Form1(MetricStore store, Scheduler scheduler)
+        public Form1(
+            MetricStore store, Scheduler scheduler, IReadOnlyList<string> drives)
         {
             this.store = store;
             this.scheduler = scheduler;
@@ -50,7 +63,7 @@ namespace PCInfo.App
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "PC 정보 확인 프로그램";
-            ClientSize = new Size(780, 750);
+            ClientSize = new Size(780, 885);
             MinimumSize = new Size(640, 480);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Background;
@@ -97,10 +110,24 @@ namespace PCInfo.App
                 CreateCard("CPU 사용률", cpuUsageLabel, cpuBar, cpuNameLabel), 0, 1);
             layout.Controls.Add(
                 CreateCard("RAM 사용률", ramUsageLabel, ramBar, ramDetailLabel), 1, 1);
-            layout.Controls.Add(deviceCard, 0, 2);
+            layout.Controls.Add(
+                CreateCard("GPU 사용률", gpuUsageLabel, gpuBar, gpuDetailLabel), 0, 2);
+            layout.Controls.Add(
+                CreateCard("디스크 활동률", diskUsageLabel, diskBar, diskDetailLabel), 1, 2);
+            layout.Controls.Add(deviceCard, 0, 3);
             layout.SetColumnSpan(deviceCard, 2);
-            layout.Controls.Add(CreateCard("시스템", systemList), 0, 3);
-            layout.Controls.Add(CreateCard("디스크", diskList), 1, 3);
+            layout.Controls.Add(CreateCard("시스템", systemList), 0, 4);
+            layout.Controls.Add(CreateCard("디스크", diskList), 1, 4);
+
+            foreach (string drive in drives)
+            {
+                Label label = CreateLabel($"{drive}:  측정 중...", Theme.Body, 24);
+                var bar = new MeterBar { Margin = new Padding(3, 0, 3, 10) };
+
+                diskList.Controls.Add(label);
+                diskList.Controls.Add(bar);
+                driveRows.Add((drive, label, bar));
+            }
 
             // 창이 작으면 스크롤
             var scrollPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
@@ -112,6 +139,12 @@ namespace PCInfo.App
             // 프로그램 실행 시 정보 조회
             Load += async (s, e) =>
             {
+                // 화면이 작아도 창이 작업 영역을 벗어나지 않게 한다
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+
+                if (Height > area.Height)
+                    Bounds = new Rectangle(Left, area.Top, Width, area.Height);
+
                 store.Changed += RequestRender;
                 SystemEvents.SessionSwitch += OnSessionSwitch;
                 SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -119,7 +152,10 @@ namespace PCInfo.App
                 scheduler.SetDisplayed(
                     [
                         CpuProvider.Load,
-                        MemoryProvider.Load, MemoryProvider.Used, MemoryProvider.Total
+                        MemoryProvider.Load, MemoryProvider.Used, MemoryProvider.Total,
+                        GpuProvider.Load, GpuTemperatureProvider.Temperature,
+                        DiskActivityProvider.Active,
+                        .. drives.Select(DiskSpaceProvider.Free)
                     ],
                     showDevices: true);
                 scheduler.Start();
@@ -227,7 +263,7 @@ namespace PCInfo.App
             string text, Font font, int height, Color? color = null) =>
             CreateLabel(text, font, LogicalToDeviceUnits(height), color);
 
-        // 사양과 디스크 정보 새로고침
+        // 사양 정보 새로고침
         private async Task RefreshSystemInfoAsync()
         {
             refreshButton.Enabled = false;
@@ -278,6 +314,13 @@ namespace PCInfo.App
                     $"전체 {ByteFormat.Format((ulong)total)}";
             }
 
+            RenderUsage(snapshot, GpuProvider.Load, gpuUsageLabel, gpuBar);
+            RenderUsage(snapshot, DiskActivityProvider.Active, diskUsageLabel, diskBar);
+            RenderGpuDetail(snapshot);
+
+            foreach ((string drive, Label label, MeterBar bar) in driveRows)
+                RenderDrive(snapshot, drive, label, bar);
+
             if (snapshot.Devices is { } devices)
                 RenderDevices(devices);
         }
@@ -291,6 +334,40 @@ namespace PCInfo.App
 
             label.Text = value is { } percent ? $"{percent:F1}%" : "—";
             bar.SetPercent(value ?? 0);
+        }
+
+        private void RenderGpuDetail(MetricSnapshot snapshot)
+        {
+            var parts = new List<string>();
+
+            if (snapshot.Values.GetValueOrDefault(GpuProvider.MemoryUsed) is { } used &&
+                snapshot.Values.GetValueOrDefault(GpuProvider.MemoryTotal) is { } total)
+            {
+                parts.Add(
+                    $"메모리 {ByteFormat.Format((ulong)used)} / " +
+                    ByteFormat.Format((ulong)total));
+            }
+
+            if (snapshot.Values.GetValueOrDefault(GpuTemperatureProvider.Temperature) is { } celsius)
+                parts.Add($"온도 {celsius:F0}°C");
+
+            gpuDetailLabel.Text = string.Join("  ·  ", parts);
+        }
+
+        private static void RenderDrive(
+            MetricSnapshot snapshot, string drive, Label label, MeterBar bar)
+        {
+            if (!snapshot.Values.TryGetValue(
+                DiskSpaceProvider.Free(drive), out double? free))
+                return;
+
+            label.Text = free is { } bytes &&
+                snapshot.Values.GetValueOrDefault(DiskSpaceProvider.Total(drive)) is { } total
+                    ? $"{drive}:  {ByteFormat.Format((ulong)bytes)} 남음 / " +
+                        $"전체 {ByteFormat.Format((ulong)total)}"
+                    : $"{drive}:  —";
+            bar.SetPercent(
+                snapshot.Values.GetValueOrDefault(DiskSpaceProvider.Load(drive)) ?? 0);
         }
 
         private void RenderDevices(IReadOnlyList<WirelessDevice> devices)
@@ -328,7 +405,6 @@ namespace PCInfo.App
                     [info.OsName, "버전 " + info.OsVersion]);
 
                 ReplaceItems(systemList, system);
-                ReplaceItems(diskList, info.Disks.SelectMany(CreateDiskItems));
             }
             catch (Exception ex)
             {
@@ -339,7 +415,6 @@ namespace PCInfo.App
 
                 ReplaceItems(systemList,
                     [CreateItemLabel("정보 조회 오류: " + ex.Message, Theme.Body, 24)]);
-                ReplaceItems(diskList, []);
             }
         }
 
@@ -352,26 +427,6 @@ namespace PCInfo.App
                 items.Add(CreateItemLabel(value, Theme.Body, 24));
 
             items[^1].Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(8));
-        }
-
-        private IEnumerable<Control> CreateDiskItems(DiskInfo disk)
-        {
-            double used = disk.Size > 0
-                ? 100.0 * (disk.Size - disk.Free) / disk.Size
-                : 0;
-
-            yield return CreateItemLabel(
-                $"{disk.Drive}  {ByteFormat.Format(disk.Free)} 남음 / 전체 {ByteFormat.Format(disk.Size)}",
-                Theme.Body, 24);
-
-            var bar = new MeterBar
-            {
-                Height = LogicalToDeviceUnits(8),
-                Margin = new Padding(3, 0, 3, LogicalToDeviceUnits(10))
-            };
-            bar.SetPercent(used);
-
-            yield return bar;
         }
     }
 }

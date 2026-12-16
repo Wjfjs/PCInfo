@@ -1,6 +1,6 @@
 # PCInfo 설계 문서
 
-PCInfo는 Windows PC의 사양, CPU·RAM 사용률, 무선 기기의 배터리를 한 화면에 보여주는 WinForms 프로그램이다. 이 문서는 코드를 처음 보거나 고치려는 개발자를 위해 구조와 주요 설계 결정의 이유를 설명한다.
+PCInfo는 Windows PC의 사양, CPU·RAM·GPU 사용률, 디스크 상태, 무선 기기의 배터리를 한 화면에 보여주는 WinForms 프로그램이다. 이 문서는 코드를 처음 보거나 고치려는 개발자를 위해 구조와 주요 설계 결정의 이유를 설명한다.
 
 ## 1. 범위
 
@@ -10,9 +10,11 @@ PCInfo는 Windows PC의 사양, CPU·RAM 사용률, 무선 기기의 배터리�
 | RAM | 전체 용량, 사용량, 사용률 | 사용률 1초 |
 | 무선 기기 | 이름, 연결 방식, 상태, 배터리 잔량 | 상태 1초, Hypace 잔량 30초 |
 | 시스템 | GPU 모델명, Windows 이름과 버전 | 시작할 때, 새로고침할 때 |
-| 디스크 | 고정 드라이브별 전체 용량과 남은 용량 | 시작할 때, 새로고침할 때 |
+| GPU | 사용률, 전용 메모리, 온도 | 1초, 온도는 2초 |
+| 디스크 활동률 | 가장 바쁜 디스크가 일한 시간의 비율 | 1초 |
+| 디스크 용량 | 고정 드라이브별 전체 용량과 남은 용량 | 60초, 새로고침할 때 |
 
-GPU 사용률, 온도, 기록 저장, 알림은 지원하지 않는다.
+CPU 온도, 기록 저장, 알림은 지원하지 않는다.
 
 **실행 환경:** Windows, .NET 10 (`net10.0-windows`). 실행에 필요한 NuGet 패키지는 `System.Management`(WMI) 하나다. 관리자 권한은 요구하지 않는다.
 
@@ -21,7 +23,7 @@ GPU 사용률, 온도, 기록 저장, 알림은 지원하지 않는다.
 ```mermaid
 flowchart LR
     subgraph Windows["PCInfo.Windows"]
-        Sensors["CpuProvider<br/>MemoryProvider"]
+        Sensors["CpuProvider, MemoryProvider<br/>GpuProvider, GpuTemperatureProvider<br/>DiskSpaceProvider, DiskActivityProvider"]
         Devices["BluetoothDeviceProvider<br/>LofreeDeviceProvider<br/>XboxWiredDeviceProvider"]
         Sys["SystemInfoReader<br/>(WMI)"]
     end
@@ -51,7 +53,13 @@ flowchart LR
 | | `Settings/` | 설정 모델, JSON 변환, 이전 버전 변환. **아직 프로그램에서 쓰지 않는다** |
 | `PCInfo.Windows` | `CpuProvider.cs` | CPU 사용률 (`GetSystemTimes`) |
 | | `MemoryProvider.cs` | RAM 사용량 (`GlobalMemoryStatusEx`) |
-| | `SystemInfoReader.cs` | PC 사양과 디스크 (WMI) |
+| | `GpuProvider.cs` | GPU 사용률과 전용 메모리 (성능 카운터) |
+| | `GpuTemperatureProvider.cs` | GPU 온도 (`D3DKMT`) |
+| | `GpuAdapter.cs` | 대표 그래픽 카드 찾기 (DXGI) |
+| | `DiskSpaceProvider.cs` | 드라이브별 용량 |
+| | `DiskActivityProvider.cs` | 디스크 활동률 (성능 카운터) |
+| | `PdhQuery.cs` | 성능 카운터(PDH) 조회 |
+| | `SystemInfoReader.cs` | PC 사양 (WMI) |
 | | `PnpDevices.cs` | Windows 장치 목록 조회 |
 | | `XboxWiredDeviceProvider.cs` | 케이블로 연결한 Xbox 컨트롤러 |
 | | `BluetoothDeviceProvider.cs` | 블루투스 기기의 이름, 연결 여부, 배터리 |
@@ -182,7 +190,15 @@ stateDiagram-v2
 
 연결된 기기(절전 중 포함)를 먼저, 그 안에서는 이름순으로 놓는다.
 
-## 5. 화면
+## 5. GPU와 디스크
+
+- **대표 GPU:** 전용 메모리가 가장 큰 그래픽 카드 하나만 표시한다. 내장 그래픽이 함께 있는 PC에서 외장 그래픽을 고르기 위해서다. 카드는 LUID로 구분하며, 드라이버가 다시 시작되면 LUID가 바뀌므로 조회에 실패하면 다시 찾는다.
+- **GPU 사용률:** 성능 카운터는 프로세스별, 엔진별(3D, 복사, 영상 등)로 값을 준다. 작업 관리자처럼 엔진마다 프로세스 값을 더하고 가장 큰 엔진을 고른다. `nvidia-smi`와는 계산 방식이 달라 값이 조금 다르다.
+- **GPU 온도:** 작업 관리자와 같은 Windows 그래픽 커널 정보를 읽는다. 드라이버가 온도를 주지 않으면 표시하지 않는다.
+- **디스크 활동률:** 100%에서 `% Idle Time`을 뺀 값이다. `% Disk Time`은 100%를 넘을 수 있어 쓰지 않는다.
+- 성능 카운터 경로는 `PdhAddEnglishCounter`로 등록해 Windows 언어와 관계없이 동작한다. 5초 넘게 쉬었다면 그동안의 평균은 버리고 다음 조회부터 표시한다.
+
+## 6. 화면
 
 - 카드는 `TableLayoutPanel`로 배치해 창 너비에 맞춰 늘어나고, 창이 작으면 스크롤된다.
 - 색상과 글꼴은 `Theme`에서만 정의한다.
@@ -190,7 +206,7 @@ stateDiagram-v2
 - 연결된 기기는 파란 배경, 굵은 이름, 초록 점으로 강조한다. 색만으로 구분하지 않도록 상태를 글자로도 표시한다.
 - 빨간색은 사용률 90% 이상, 또는 충전 중이 아닌 연결된 기기의 잔량 20% 이하를 뜻한다.
 
-## 6. 오류 처리
+## 7. 오류 처리
 
 | 상황 | 동작 |
 |---|---|
@@ -202,7 +218,7 @@ stateDiagram-v2
 
 위의 오류는 블루투스 속성 실패를 빼고 모두 `%LOCALAPPDATA%\PCInfo\logs\pcinfo.log`에 기록한다. 파일은 약 512KB마다 교체하고 최대 3개를 보관한다. 공급자가 계속 실패하면 첫 번째만 기록하고, 같은 내용은 연달아 기록하지 않는다.
 
-## 7. 주요 설계 결정
+## 8. 주요 설계 결정
 
 | 결정 | 이유 | 대가 |
 |---|---|---|
@@ -210,22 +226,26 @@ stateDiagram-v2
 | 장치 변경 알림 대신 1초 주기 조회 | 조회가 가볍고, 동글 뒤의 마우스 절전은 USB 장치 변경으로 나타나지 않는다 | 창이 보이는 동안 CPU를 조금 계속 쓴다 ([측정값](PERFORMANCE.md)) |
 | 모든 공급자를 스레드 하나에서 실행 | 깨어나는 횟수가 줄고 공급자에 잠금이 필요 없다 | 느린 공급자가 다른 값의 갱신을 늦춘다 |
 | CPU를 `GetSystemTimes`로 계산 | 성능 카운터 초기화가 필요 없어 빨리 시작한다 | 작업 관리자와 계산 방식이 달라 값이 조금 다를 수 있다 |
+| GPU 온도를 NVML 대신 `D3DKMT`로 조회 | NVML은 온도 하나를 위해 메모리를 약 20MB 더 쓴다. `D3DKMT`는 추가 메모리가 거의 없고 특정 제조사에 묶이지 않으며, 부하를 바꿔 가며 비교했을 때 `nvidia-smi`와 값이 맞았다 | 드라이버가 값을 제공해야 한다. NVIDIA에서만 확인했다 |
 | Hypace 잔량은 30초마다 조회 | 천천히 변하는 값이라 마우스와의 통신을 줄인다 | 충전 상태가 최대 30초 늦게 반영될 수 있다 |
 | 절전을 30분까지 연결 상태로 취급 | 몇 초마다 강조와 순서가 바뀌는 것을 막는다 | 전원을 꺼도 최대 30분은 "절전 중"으로 보인다 |
 | 정보를 텍스트 상자 대신 카드로 표시 | 창이 열릴 때 글자가 전부 선택되던 문제를 없애고 읽기 쉽게 한다 | 글자를 드래그해 복사할 수 없다 |
 
 시간과 CPU 수치는 개발 PC(i7-10700, Windows 10) 한 대에서 측정한 값이다.
 
-## 8. 알려진 한계
+## 9. 알려진 한계
 
+- GPU는 한 개만 표시한다.
+- AMD와 Intel GPU에서는 확인하지 못했다.
+- 드라이브 목록은 시작할 때 정해진다. 실행 중에 연결한 외장 디스크는 프로그램을 다시 시작해야 나온다.
 - 2.4GHz 동글은 Lofree Hypace만 지원한다. 다른 제조사는 명령 형식이 달라 따로 구현해야 한다.
 - 유선 감지는 Hypace와 Xbox One·Series 컨트롤러만 지원한다.
 - Xbox 컨트롤러가 여러 대면, 유선으로 꽂은 것과 다른 컨트롤러의 블루투스 항목이 유선으로 바뀔 수 있다.
 - 블루투스 잔량은 Windows가 저장한 값이라, 연결 직후에는 정확하지 않을 수 있다.
 - `DeviceRow`에 접근성 이름을 지정했지만, UI 자동화로 조회하면 이름이 비어 있다. 화면 읽기 프로그램에서 읽히지 않을 수 있다.
-- 자동 테스트는 조회 일정, CPU·RAM 계산, Hypace 보고서 해석, 기기 목록 합치기, 설정 변환, 로그, 용량 표시만 다룬다. 화면, 실제 장치 통신, 화면 잠금과 절전 때의 일시 정지는 직접 실행해 확인해야 한다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
+- 자동 테스트는 조회 일정, CPU·RAM·GPU 계산, 드라이브 용량, Hypace 보고서 해석, 기기 목록 합치기, 설정 변환, 로그, 용량 표시만 다룬다. 화면, 실제 장치 통신, 화면 잠금과 절전 때의 일시 정지는 직접 실행해 확인해야 한다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
 
-## 9. 새 항목 추가하기
+## 10. 새 항목 추가하기
 
 **무선 기기**
 

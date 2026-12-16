@@ -14,31 +14,7 @@ namespace PCInfo.Windows
                 GetValue("Win32_Processor", "Name"),
                 GetValues("Win32_VideoController", "Name"),
                 GetValue("Win32_OperatingSystem", "Caption"),
-                GetValue("Win32_OperatingSystem", "Version"),
-                ReadDisks());
-        }
-
-        private static List<DiskInfo> ReadDisks()
-        {
-            var disks = new List<DiskInfo>();
-
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT DeviceID, Size, FreeSpace " +
-                "FROM Win32_LogicalDisk WHERE DriveType=3");
-            using var results = searcher.Get();
-
-            foreach (ManagementObject disk in results)
-            {
-                using (disk)
-                {
-                    disks.Add(new DiskInfo(
-                        Convert.ToString(disk["DeviceID"]) ?? "",
-                        Convert.ToUInt64(disk["Size"]),
-                        Convert.ToUInt64(disk["FreeSpace"])));
-                }
-            }
-
-            return disks;
+                GetValue("Win32_OperatingSystem", "Version"));
         }
 
         private static string GetValue(string className, string propertyName) =>

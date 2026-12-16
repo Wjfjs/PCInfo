@@ -2,6 +2,7 @@ using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
 using PCInfo.Core.Settings;
 using PCInfo.Windows;
+using Velopack;
 
 namespace PCInfo.App
 {
@@ -13,6 +14,16 @@ namespace PCInfo.App
         [STAThread]
         static void Main(string[] args)
         {
+            var autoStart = new AutoStart(Environment.ProcessPath!);
+            bool firstRun = false;
+
+            // 설치와 제거 중에 설치 프로그램이 부르면 필요한 일만 하고 바로 끝난다.
+            // 다른 작업보다 먼저 실행해야 한다.
+            VelopackApp.Build()
+                .OnFirstRun(_ => firstRun = true)
+                .OnBeforeUninstallFastCallback(_ => autoStart.Unregister())
+                .Run();
+
             using var instance = new SingleInstance();
 
             if (args.Contains(ExitArgument))
@@ -54,9 +65,8 @@ namespace PCInfo.App
 
             ApplicationConfiguration.Initialize();
 
-            Log.Info(autoStarted ? "프로그램 시작 (자동 실행)" : "프로그램 시작");
-
-            var autoStart = new AutoStart(Environment.ProcessPath!);
+            Log.Info($"프로그램 시작 {Updater.CurrentVersion}" +
+                (autoStarted ? " (자동 실행)" : ""));
 
             try
             {
@@ -90,7 +100,7 @@ namespace PCInfo.App
             {
                 Application.Run(new TrayContext(
                     store, scheduler, settings, autoStart, diskSpace.Drives,
-                    instance, autoStarted));
+                    instance, autoStarted, firstRun));
             }
 
             Log.Info("프로그램 종료");

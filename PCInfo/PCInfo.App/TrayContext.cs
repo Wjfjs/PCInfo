@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using PCInfo.Core;
+using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
 using PCInfo.Core.Overlay;
 using PCInfo.Core.Settings;
@@ -25,6 +26,13 @@ namespace PCInfo.App
         // 로그인 직후에는 다른 프로그램도 한꺼번에 시작하므로 조회를 조금 미룬다
         private readonly System.Windows.Forms.Timer startTimer = new() { Interval = 10_000 };
 
+        // 자동 확인을 켰을 때만 새 버전을 확인한다
+        private readonly Updater updater = new();
+        private readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 60_000 };
+        private static readonly int UpdateInterval = (int)TimeSpan.FromDays(1).TotalMilliseconds;
+        private string? notifiedVersion;
+        private bool isUpdateNotice;
+
         // 열려 있을 때만 존재한다
         private Form1? mainWindow;
         private SettingsForm? settingsWindow;
@@ -39,7 +47,7 @@ namespace PCInfo.App
         public TrayContext(
             MetricStore store, Scheduler scheduler, SettingsStore settings,
             AutoStart autoStart, IReadOnlyList<string> drives,
-            SingleInstance instance, bool autoStarted)
+            SingleInstance instance, bool autoStarted, bool firstRun)
         {
             this.store = store;
             this.scheduler = scheduler;
@@ -80,6 +88,11 @@ namespace PCInfo.App
                 Visible = true
             };
             trayIcon.DoubleClick += (s, e) => ShowMainWindow();
+            trayIcon.BalloonTipClicked += (s, e) =>
+            {
+                if (isUpdateNotice)
+                    ShowSettings();
+            };
 
             overlays = new OverlayManager(
                 store, settings, scheduler.Metrics, ui, ShowSettings);
@@ -99,6 +112,65 @@ namespace PCInfo.App
                 startTimer.Start();
             else
                 ShowMainWindow();
+
+            updateTimer.Tick += (s, e) => CheckUpdates();
+            updateTimer.Start();
+
+            // 창이 먼저 보인 뒤에 묻는다
+            if (firstRun)
+                ui.Post(_ => AskAutoStart(), null);
+        }
+
+        // 설치한 뒤 처음 실행했을 때 한 번 묻는다
+        private void AskAutoStart()
+        {
+            try
+            {
+                if (autoStart.GetState() != AutoStartState.Off)
+                    return;
+
+                if (MessageBox.Show(
+                    mainWindow,
+                    "Windows를 시작할 때 PCInfo를 자동으로 실행할까요?\n" +
+                    "나중에 설정에서 바꿀 수 있습니다.",
+                    "PCInfo", MessageBoxButtons.YesNo, MessageBoxIcon.Question)
+                    == DialogResult.Yes)
+                    autoStart.SetEnabled(true);
+            }
+            catch (Exception ex) when (AutoStart.IsRegistryError(ex))
+            {
+                // 설정 창에서 다시 켤 수 있고, 그때 실패하면 이유를 알려준다
+                Log.Error("자동 실행을 등록하지 못했습니다.", ex);
+            }
+        }
+
+        private async void CheckUpdates()
+        {
+            updateTimer.Interval = UpdateInterval;
+
+            if (!settings.Current.CheckUpdates)
+                return;
+
+            await updater.CheckAsync();
+
+            if (updater.State != UpdateState.Available ||
+                updater.NewVersion == notifiedVersion || settingsWindow != null ||
+                !trayIcon.Visible)
+                return;
+
+            notifiedVersion = updater.NewVersion;
+            isUpdateNotice = true;
+            trayIcon.ShowBalloonTip(
+                5000, "PCInfo의 새 버전이 있습니다",
+                $"{updater.NewVersion} 버전을 설치하려면 여기를 클릭하세요.",
+                ToolTipIcon.Info);
+        }
+
+        // 내려받은 뒤 끝내면 설치 프로그램이 파일을 바꾸고 다시 실행한다
+        private async void InstallUpdate()
+        {
+            if (await updater.DownloadAsync())
+                ExitThread();
         }
 
         private void StartSampling()
@@ -120,6 +192,7 @@ namespace PCInfo.App
             mainWindow?.Dispose();
             overlays.Dispose();
             startTimer.Dispose();
+            updateTimer.Dispose();
 
             // 숨기지 않고 끝내면 마우스를 올릴 때까지 아이콘이 남는다
             trayIcon.Visible = false;
@@ -154,6 +227,7 @@ namespace PCInfo.App
                 return;
 
             // 창을 닫으면 끝나던 프로그램이므로 처음 한 번은 알려준다
+            isUpdateNotice = false;
             trayIcon.ShowBalloonTip(
                 5000, "PCInfo가 계속 실행 중입니다",
                 "트레이 아이콘을 두 번 클릭하면 창이 열립니다. " +
@@ -167,7 +241,8 @@ namespace PCInfo.App
             if (settingsWindow == null)
             {
                 settingsWindow = new SettingsForm(
-                    store, settings, autoStart, scheduler.Metrics, overlays);
+                    store, settings, autoStart, scheduler.Metrics, overlays,
+                    updater, InstallUpdate);
                 settingsWindow.FormClosed += (s, e) =>
                 {
                     settingsWindow = null;

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security;
 using PCInfo.Core;
 using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
@@ -72,14 +71,31 @@ namespace PCInfo.App
         // 창을 열 때 이미 알던 기기. 여기에 없으면 새로 발견한 기기다.
         private readonly HashSet<string> knownAtOpen;
 
+        private readonly Updater updater;
+        private readonly Label versionLabel = CreateText();
+        private readonly Label updateStatus = CreateText();
+        private readonly Button updateButton = CreateButton("업데이트 확인");
+        private readonly CheckBox checkUpdatesBox = CreateCheckBox(
+            "하루에 한 번 새 버전 확인 (GitHub에 접속)");
+        private readonly LinkLabel releasesLink = new()
+        {
+            Text = "버전별 변경 내용 보기",
+            Font = Theme.Small,
+            AutoSize = true,
+            Margin = new Padding(3, 4, 3, 0),
+            LinkColor = Theme.Accent
+        };
+
         // 코드에서 값을 바꾸는 동안에는 사용자가 바꾼 것으로 처리하지 않는다
         private bool updating;
         private int renderPending;
 
         public SettingsForm(
             MetricStore store, SettingsStore settings, AutoStart autoStart,
-            IReadOnlyList<MetricDescriptor> metrics, OverlayManager overlays)
+            IReadOnlyList<MetricDescriptor> metrics, OverlayManager overlays,
+            Updater updater, Action installUpdate)
         {
+            this.updater = updater;
             this.overlays = overlays;
             overlayId = settings.Current.MainOverlay.Id;
             this.store = store;
@@ -125,6 +141,9 @@ namespace PCInfo.App
             layout.Controls.Add(CreateCard(
                 "표시할 무선 기기",
                 allDevices, onlySelected, deviceList, noDevices, hideDisconnected));
+            layout.Controls.Add(CreateCard(
+                "버전", versionLabel, updateStatus, updateButton,
+                checkUpdatesBox, releasesLink));
 
             var scrollPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             scrollPanel.Controls.Add(layout);
@@ -136,9 +155,22 @@ namespace PCInfo.App
             ResumeLayout(true);
 
             autoStartBox.CheckedChanged += (s, e) => ChangeAutoStart();
-            autoStartLink.LinkClicked += (s, e) => OpenStartupSettings();
+            autoStartLink.LinkClicked += (s, e) => OpenLink("ms-settings:startupapps");
             onlySelected.CheckedChanged += (s, e) => ChangeMode();
             ConnectOverlayControls();
+            updateButton.Click += async (s, e) =>
+            {
+                if (updater.State == UpdateState.Available)
+                    installUpdate();
+                else
+                    await updater.CheckAsync();
+            };
+            checkUpdatesBox.CheckedChanged += (s, e) =>
+            {
+                if (!updating)
+                    settings.Update(c => c with { CheckUpdates = checkUpdatesBox.Checked });
+            };
+            releasesLink.LinkClicked += (s, e) => OpenLink(Updater.ReleasesUrl);
             hideDisconnected.CheckedChanged += (s, e) =>
             {
                 if (!updating)
@@ -162,13 +194,39 @@ namespace PCInfo.App
 
                 store.Changed += RequestRender;
                 settings.Changed += Render;
+                updater.Changed += RenderUpdate;
                 Render();
+                RenderUpdate();
             };
             FormClosed += (s, e) =>
             {
                 store.Changed -= RequestRender;
                 settings.Changed -= Render;
+                updater.Changed -= RenderUpdate;
             };
+        }
+
+        private void RenderUpdate()
+        {
+            UpdateState state = updater.State;
+
+            versionLabel.Text = $"PCInfo {Updater.CurrentVersion}";
+            updateStatus.Text = state switch
+            {
+                UpdateState.NotInstalled => "설치 파일로 설치한 버전에서만 업데이트할 수 있습니다.",
+                UpdateState.Checking => "확인하는 중입니다...",
+                UpdateState.UpToDate => "최신 버전입니다.",
+                UpdateState.Available => $"새 버전 {updater.NewVersion}을(를) 설치할 수 있습니다.",
+                UpdateState.Downloading => $"내려받는 중입니다... {updater.Progress}%",
+                UpdateState.Failed => "업데이트하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
+                _ => ""
+            };
+            updateStatus.Visible = updateStatus.Text != "";
+            updateButton.Text = state == UpdateState.Available
+                ? "설치하고 다시 시작" : "업데이트 확인";
+            updateButton.Enabled = state is not (UpdateState.NotInstalled or
+                UpdateState.Checking or UpdateState.Downloading);
+            checkUpdatesBox.Enabled = state != UpdateState.NotInstalled;
         }
 
         private OverlaySettings Overlay =>
@@ -343,7 +401,7 @@ namespace PCInfo.App
             {
                 state = autoStart.GetState();
             }
-            catch (Exception ex) when (IsRegistryError(ex))
+            catch (Exception ex) when (AutoStart.IsRegistryError(ex))
             {
                 Log.Error("자동 실행 상태를 읽지 못했습니다.", ex);
                 state = AutoStartState.Off;
@@ -366,7 +424,7 @@ namespace PCInfo.App
             {
                 autoStart.SetEnabled(autoStartBox.Checked);
             }
-            catch (Exception ex) when (IsRegistryError(ex))
+            catch (Exception ex) when (AutoStart.IsRegistryError(ex))
             {
                 Log.Error("자동 실행을 바꾸지 못했습니다.", ex);
                 MessageBox.Show(
@@ -377,13 +435,10 @@ namespace PCInfo.App
             ShowAutoStart();
         }
 
-        private static bool IsRegistryError(Exception ex) =>
-            ex is UnauthorizedAccessException or SecurityException or IOException;
-
-        private static void OpenStartupSettings()
+        private static void OpenLink(string address)
         {
             using Process? process = Process.Start(
-                new ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true });
+                new ProcessStartInfo(address) { UseShellExecute = true });
         }
 
         private void ChangeMode()
@@ -443,6 +498,7 @@ namespace PCInfo.App
             updating = true;
             RenderOverlay();
 
+            checkUpdatesBox.Checked = settings.Current.CheckUpdates;
             onlySelected.Checked = selection.OnlySelected;
             allDevices.Checked = !selection.OnlySelected;
             hideDisconnected.Checked = selection.HideDisconnected;
@@ -567,6 +623,13 @@ namespace PCInfo.App
             Margin = new Padding(3, 0, 3, 0),
             BackColor = Theme.Card,
             Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top
+        };
+
+        private static Label CreateText() => new()
+        {
+            AutoSize = true,
+            BackColor = Theme.Card,
+            Margin = new Padding(3, 2, 3, 4)
         };
 
         private static Label CreateNote(string text) => new()

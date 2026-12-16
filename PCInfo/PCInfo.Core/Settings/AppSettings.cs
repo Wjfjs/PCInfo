@@ -86,6 +86,30 @@ namespace PCInfo.Core.Settings
                 }
             });
 
+        // 기기의 표시 이름을 바꾼다. 비었거나 원래 이름과 같으면 정한 이름을 지운다
+        public AppSettings WithDeviceAlias(string deviceId, string? alias)
+        {
+            alias = alias?.Trim();
+
+            return this with
+            {
+                KnownDevices = KnownDevices.Select(k => k.Id != deviceId ? k : k with
+                {
+                    Alias = string.IsNullOrEmpty(alias) || alias == k.Name
+                        ? null
+                        : alias[..Math.Min(alias.Length, KnownDevice.MaxAliasLength)]
+                }).ToList()
+            };
+        }
+
+        // 화면에 표시할 때 사용자가 정한 이름으로 바꾼다.
+        // 공급자가 찾은 이름은 KnownDevices에 기록되므로 원본 목록은 바꾸지 않는다.
+        public IReadOnlyList<WirelessDevice> ApplyAliases(
+            IReadOnlyList<WirelessDevice> devices) =>
+            devices.Select(d =>
+                KnownDevices.FirstOrDefault(k => k.Id == d.Id)?.Alias is { } alias
+                    ? d with { Name = alias } : d).ToList();
+
         // 새로 감지된 기기를 기록한다. 바뀐 것이 없으면 같은 객체를 돌려준다
         public AppSettings WithDetectedDevices(IEnumerable<WirelessDevice> devices)
         {

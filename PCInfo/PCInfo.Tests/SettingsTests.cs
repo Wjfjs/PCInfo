@@ -102,6 +102,38 @@ namespace PCInfo.Tests
         }
 
         [Theory]
+        [InlineData("  내 마우스 ", "내 마우스")]
+        [InlineData("   ", "마우스")]
+        [InlineData(null, "마우스")]
+        [InlineData("마우스", "마우스")]
+        public void DeviceAlias_ChangesOnlyDisplayedName(string? alias, string shown)
+        {
+            WirelessDevice device = new("a", "마우스", ConnectionType.Dongle, 1, true);
+            WirelessDevice other = device with { Id = "b" };
+            AppSettings settings = new AppSettings()
+                .WithDetectedDevices([device, other])
+                .WithDeviceAlias("a", "이전 별명")
+                .WithDeviceAlias("a", alias);
+
+            Assert.Equal(
+                [device with { Name = shown }, other],
+                settings.ApplyAliases([device, other]));
+            Assert.Equal("마우스", settings.KnownDevices[0].Name);
+            Assert.Equal(shown == "마우스", settings.KnownDevices[0].Alias == null);
+            Assert.Same(settings, settings.WithDetectedDevices([device]));
+        }
+
+        [Fact]
+        public void DeviceAlias_IsShortened()
+        {
+            AppSettings settings = new AppSettings { KnownDevices = [new("a", "A")] }
+                .WithDeviceAlias("a", new string('가', 100));
+
+            Assert.Equal(
+                KnownDevice.MaxAliasLength, settings.KnownDevices[0].Alias!.Length);
+        }
+
+        [Theory]
         [InlineData(false, false, true, true)]
         [InlineData(true, false, true, false)]
         [InlineData(false, true, false, true)]

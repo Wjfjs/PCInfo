@@ -149,6 +149,10 @@ namespace PCInfo.App
             scrollPanel.Controls.Add(layout);
             Controls.Add(scrollPanel);
 
+            // 기기 이름 옆에 "이름 변경"을 놓는다
+            deviceList.ColumnCount = 2;
+            deviceList.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
             AddMetrics(metrics);
             anchorBox.Items.AddRange(["왼쪽 위", "오른쪽 위", "왼쪽 아래", "오른쪽 아래"]);
 
@@ -512,11 +516,11 @@ namespace PCInfo.App
             foreach ((string id, CheckBox box) in deviceBoxes)
             {
                 WirelessDevice? device = present.FirstOrDefault(d => d.Id == id);
-                string name = device?.Name ??
-                    known.FirstOrDefault(k => k.Id == id)?.Name ?? id;
+                string name = known.FirstOrDefault(k => k.Id == id)?.DisplayName ??
+                    device?.Name ?? id;
 
                 // 이름이 같은 기기가 있으면 ID의 끝자리로 구분한다
-                if (known.Count(k => k.Name == name) > 1)
+                if (known.Count(k => k.DisplayName == name) > 1)
                     name += $" ({id[^Math.Min(4, id.Length)..]})";
 
                 string status = device is { IsConnected: true }
@@ -546,8 +550,32 @@ namespace PCInfo.App
                     ChangeSelected(id, box.Checked);
             };
 
+            var rename = new LinkLabel
+            {
+                Text = "이름 변경",
+                Font = Theme.Small,
+                AutoSize = true,
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(3, 0, 3, 0),
+                LinkColor = Theme.Accent
+            };
+            rename.LinkClicked += (s, e) => RenameDevice(id);
+
             deviceBoxes.Add((id, box));
             deviceList.Controls.Add(box);
+            deviceList.Controls.Add(rename);
+        }
+
+        private void RenameDevice(string id)
+        {
+            if (settings.Current.KnownDevices.FirstOrDefault(k => k.Id == id)
+                is not { } device)
+                return;
+
+            using var dialog = new RenameDialog(device);
+
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                settings.Update(s => s.WithDeviceAlias(id, dialog.NewName));
         }
 
         private static ComboBox CreateComboBox(string name) => new()

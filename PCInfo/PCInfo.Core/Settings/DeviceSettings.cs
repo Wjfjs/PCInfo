@@ -21,6 +21,11 @@ namespace PCInfo.Core.Settings
     }
 
     // 한 번이라도 감지된 기기. 지금 연결되어 있지 않아도 설정 창에서 고를 수 있다.
-    // Alias는 사용자가 정한 이름이며 아직 화면에서 쓰지 않는다.
-    public sealed record KnownDevice(string Id, string Name, string? Alias = null);
+    // Name은 기기가 알려준 이름, Alias는 사용자가 정한 이름이다.
+    public sealed record KnownDevice(string Id, string Name, string? Alias = null)
+    {
+        public const int MaxAliasLength = 40;
+
+        public string DisplayName => Alias ?? Name;
+    }
 }

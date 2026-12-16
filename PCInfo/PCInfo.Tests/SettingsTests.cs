@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using PCInfo.Core;
 using PCInfo.Core.Settings;
 
 namespace PCInfo.Tests
@@ -14,7 +15,13 @@ namespace PCInfo.Tests
             OverlaySettings expected, OverlaySettings actual)
         {
             Assert.Equal(expected.Metrics, actual.Metrics);
-            Assert.Equal(expected with { Metrics = actual.Metrics }, actual);
+            Assert.Equal(expected.Devices.Selected, actual.Devices.Selected);
+            Assert.Equal(
+                expected.Devices with { Selected = actual.Devices.Selected },
+                actual.Devices);
+            Assert.Equal(
+                expected with { Metrics = actual.Metrics, Devices = actual.Devices },
+                actual);
         }
 
         [Fact]
@@ -31,15 +38,85 @@ namespace PCInfo.Tests
                 Scale = 1.5,
                 Opacity = 0.5,
                 ClickThrough = false,
-                Metrics = ["cpu.load", "device.*.battery"]
+                Metrics = ["cpu.load", "devices"],
+                Devices = new DeviceSelection
+                {
+                    OnlySelected = true,
+                    Selected = ["bt:A1B2C3D4E5F6"],
+                    HideDisconnected = true
+                }
             };
 
             var result = SettingsSerializer.Deserialize(
                 SettingsSerializer.Serialize(
-                    new AppSettings { Overlays = [overlay] }));
+                    new AppSettings
+                    {
+                        Overlays = [overlay],
+                        KnownDevices = [new KnownDevice("bt:1", "마우스", "내 마우스")],
+                        TrayNoticeShown = true
+                    }));
 
             Assert.Equal(SettingsLoadStatus.Ok, result.Status);
             AssertSame(overlay, Assert.Single(result.Settings.Overlays));
+            Assert.Equal(
+                new KnownDevice("bt:1", "마우스", "내 마우스"),
+                Assert.Single(result.Settings.KnownDevices));
+            Assert.True(result.Settings.TrayNoticeShown);
+        }
+
+        [Fact]
+        public void InvalidDeviceValues_AreSkipped()
+        {
+            AppSettings settings = SettingsSerializer.Deserialize(
+                """
+                {
+                  "schemaVersion": 1,
+                  "overlays": [ { "devices": { "mode": 5, "selected": "x" } } ],
+                  "knownDevices": [ 3, { "name": "ID 없음" }, { "id": "a" }, { "id": "a" } ]
+                }
+                """).Settings;
+
+            AssertSame(new OverlaySettings(), settings.MainOverlay);
+            Assert.Equal(
+                new KnownDevice("a", "a"), Assert.Single(settings.KnownDevices));
+        }
+
+        [Fact]
+        public void DetectedDevices_AreAddedOrRenamedKeepingAlias()
+        {
+            var settings = new AppSettings
+            {
+                KnownDevices = [new KnownDevice("bt:1", "이전 이름", "별명")]
+            };
+            WirelessDevice first = new("bt:1", "새 이름", ConnectionType.Bluetooth, 1, true);
+            WirelessDevice second = first with { Id = "bt:2" };
+
+            settings = settings.WithDetectedDevices([first, second]);
+
+            Assert.Equal(
+                [new KnownDevice("bt:1", "새 이름", "별명"), new KnownDevice("bt:2", "새 이름")],
+                settings.KnownDevices);
+            Assert.Same(settings, settings.WithDetectedDevices([second, first]));
+        }
+
+        [Theory]
+        [InlineData(false, false, true, true)]
+        [InlineData(true, false, true, false)]
+        [InlineData(false, true, false, true)]
+        public void DeviceSelection_Shows(
+            bool onlySelected, bool hideDisconnected, bool offline, bool other)
+        {
+            var selection = new DeviceSelection
+            {
+                OnlySelected = onlySelected,
+                Selected = ["a"],
+                HideDisconnected = hideDisconnected
+            };
+            WirelessDevice device = new("a", "A", ConnectionType.Bluetooth, 1, true);
+
+            Assert.True(selection.Shows(device));
+            Assert.Equal(offline, selection.Shows(device with { IsConnected = false }));
+            Assert.Equal(other, selection.Shows(device with { Id = "b" }));
         }
 
         [Fact]

@@ -8,6 +8,41 @@ namespace PCInfo.Core.Settings
         public const int CurrentSchemaVersion = 1;
 
         public IReadOnlyList<OverlaySettings> Overlays { get; init; } = [];
+        public IReadOnlyList<KnownDevice> KnownDevices { get; init; } = [];
+
+        // 창을 닫아도 트레이에서 계속 실행된다는 안내를 보여줬는지
+        public bool TrayNoticeShown { get; init; }
+
+        // 첫 번째 오버레이. 주 창의 무선 기기 선택도 이 설정을 따른다
+        public OverlaySettings MainOverlay =>
+            Overlays.Count > 0 ? Overlays[0] : new OverlaySettings();
+
+        public AppSettings WithMainOverlay(OverlaySettings overlay) =>
+            this with { Overlays = [overlay, .. Overlays.Skip(1)] };
+
+        // 새로 감지된 기기를 기록한다. 바뀐 것이 없으면 같은 객체를 돌려준다
+        public AppSettings WithDetectedDevices(IEnumerable<WirelessDevice> devices)
+        {
+            List<KnownDevice>? known = null;
+
+            foreach (WirelessDevice device in devices)
+            {
+                IReadOnlyList<KnownDevice> list = known ?? KnownDevices;
+                KnownDevice? existing = list.FirstOrDefault(k => k.Id == device.Id);
+
+                if (existing?.Name == device.Name)
+                    continue;
+
+                known ??= KnownDevices.ToList();
+
+                if (existing == null)
+                    known.Add(new KnownDevice(device.Id, device.Name));
+                else
+                    known[known.IndexOf(existing)] = existing with { Name = device.Name };
+            }
+
+            return known == null ? this : this with { KnownDevices = known };
+        }
     }
 
     // 오버레이를 붙일 모니터 모서리
@@ -46,5 +81,7 @@ namespace PCInfo.Core.Settings
 
         // 표시할 항목 ID (예: cpu.load)
         public IReadOnlyList<string> Metrics { get; init; } = [];
+
+        public DeviceSelection Devices { get; init; } = new();
     }
 }

@@ -168,7 +168,9 @@ namespace PCInfo.App
                 $"{device.Name}, {ConnectionText}, {StatusText}, 배터리 {LevelText}";
         }
 
-        private string ConnectionText => device.Connection switch
+        private string ConnectionText => GetConnectionText(device.Connection);
+
+        public static string GetConnectionText(ConnectionType connection) => connection switch
         {
             ConnectionType.Wired => "유선",
             ConnectionType.Dongle => "무선 · 2.4GHz",

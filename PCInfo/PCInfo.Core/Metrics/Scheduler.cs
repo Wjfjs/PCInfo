@@ -93,9 +93,17 @@ namespace PCInfo.Core.Metrics
         // 표시할 기기를 고른다. null이면 감지된 모든 기기
         public void SetAllowedDevices(IEnumerable<string>? deviceIds)
         {
+            HashSet<string>? next = deviceIds?.ToHashSet();
+
             lock (gate)
             {
-                allowedDeviceIds = deviceIds?.ToHashSet();
+                // 같은 목록이면 다시 조회할 필요가 없다
+                if (next == null
+                    ? allowedDeviceIds == null
+                    : allowedDeviceIds?.SetEquals(next) == true)
+                    return;
+
+                allowedDeviceIds = next;
 
                 foreach (Job job in jobs.OfType<DeviceJob>())
                     job.Due = TimeSpan.Zero;

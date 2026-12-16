@@ -1,8 +1,8 @@
 using PCInfo.Core;
 using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
+using PCInfo.Core.Settings;
 using PCInfo.Windows;
-using Microsoft.Win32;
 
 namespace PCInfo.App
 {
@@ -37,9 +37,8 @@ namespace PCInfo.App
 
         private readonly Button refreshButton;
 
-        // 최신 값과 조회 일정
         private readonly MetricStore store;
-        private readonly Scheduler scheduler;
+        private readonly SettingsStore settings;
 
         // 화면 갱신이 이미 예약되어 있는지 (0 또는 1)
         private int renderPending;
@@ -47,15 +46,12 @@ namespace PCInfo.App
         // 화면에 표시 중인 기기 목록 (바뀌었을 때만 다시 그린다)
         private IReadOnlyList<WirelessDevice>? shownDevices;
 
-        // 아무도 화면을 보지 않는 상태
-        private bool isSessionLocked;
-        private bool isSuspended;
-
         public Form1(
-            MetricStore store, Scheduler scheduler, IReadOnlyList<string> drives)
+            MetricStore store, Scheduler scheduler, SettingsStore settings,
+            IReadOnlyList<string> drives, Action openSettings)
         {
             this.store = store;
-            this.scheduler = scheduler;
+            this.settings = settings;
 
             SuspendLayout();
 
@@ -63,6 +59,7 @@ namespace PCInfo.App
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "PC 정보 확인 프로그램";
+            Icon = AppIcon.Load(SystemInformation.IconSize.Width);
             ClientSize = new Size(780, 885);
             MinimumSize = new Size(640, 480);
             StartPosition = FormStartPosition.CenterScreen;
@@ -70,18 +67,24 @@ namespace PCInfo.App
             ForeColor = Theme.Text;
             Font = Theme.Body;
 
-            refreshButton = new Button
-            {
-                Text = "새로고침",
-                Size = new Size(104, 36),
-                Anchor = AnchorStyles.Right,
-                Margin = new Padding(6),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Accent,
-                ForeColor = Color.White,
-                Cursor = Cursors.Hand
-            };
+            refreshButton = CreateButton("새로고침", Theme.Accent, Color.White);
             refreshButton.FlatAppearance.BorderSize = 0;
+
+            Button settingsButton = CreateButton("설정", Theme.Card, Theme.Text);
+            settingsButton.FlatAppearance.BorderColor = Theme.Border;
+            settingsButton.Click += (s, e) => openSettings();
+
+            var buttons = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Margin = Padding.Empty,
+                Anchor = AnchorStyles.Right
+            };
+            buttons.Controls.Add(settingsButton);
+            buttons.Controls.Add(refreshButton);
+
             refreshButton.Click += async (s, e) =>
             {
                 scheduler.RequestRefresh();
@@ -105,7 +108,7 @@ namespace PCInfo.App
             Card deviceCard = CreateCard("무선 기기", deviceCountLabel, deviceList);
 
             layout.Controls.Add(title, 0, 0);
-            layout.Controls.Add(refreshButton, 1, 0);
+            layout.Controls.Add(buttons, 1, 0);
             layout.Controls.Add(
                 CreateCard("CPU 사용률", cpuUsageLabel, cpuBar, cpuNameLabel), 0, 1);
             layout.Controls.Add(
@@ -146,58 +149,38 @@ namespace PCInfo.App
                     Bounds = new Rectangle(Left, area.Top, Width, area.Height);
 
                 store.Changed += RequestRender;
-                SystemEvents.SessionSwitch += OnSessionSwitch;
-                SystemEvents.PowerModeChanged += OnPowerModeChanged;
-
-                scheduler.SetDisplayed(
-                    [
-                        CpuProvider.Load,
-                        MemoryProvider.Load, MemoryProvider.Used, MemoryProvider.Total,
-                        GpuProvider.Load, GpuTemperatureProvider.Temperature,
-                        DiskActivityProvider.Active,
-                        .. drives.Select(DiskSpaceProvider.Free)
-                    ],
-                    showDevices: true);
-                scheduler.Start();
+                settings.Changed += RenderNow;
 
                 await RefreshSystemInfoAsync();
             };
 
-            // 최소화하면 조회를 멈춘다
-            Resize += (s, e) => UpdatePaused();
-
-            // SystemEvents는 정적 이벤트이므로 반드시 해제해야 한다
             FormClosed += (s, e) =>
             {
                 store.Changed -= RequestRender;
-                SystemEvents.SessionSwitch -= OnSessionSwitch;
-                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+                settings.Changed -= RenderNow;
             };
         }
 
-        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        // 이 창에 필요한 항목
+        public static IEnumerable<string> GetMetrics(IReadOnlyList<string> drives) =>
+        [
+            CpuProvider.Load,
+            MemoryProvider.Load, MemoryProvider.Used, MemoryProvider.Total,
+            GpuProvider.Load, GpuTemperatureProvider.Temperature,
+            DiskActivityProvider.Active,
+            .. drives.Select(DiskSpaceProvider.Free)
+        ];
+
+        private static Button CreateButton(string text, Color back, Color fore) => new()
         {
-            if (e.Reason == SessionSwitchReason.SessionLock)
-                isSessionLocked = true;
-            else if (e.Reason == SessionSwitchReason.SessionUnlock)
-                isSessionLocked = false;
-
-            UpdatePaused();
-        }
-
-        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
-        {
-            if (e.Mode == PowerModes.Suspend)
-                isSuspended = true;
-            else if (e.Mode == PowerModes.Resume)
-                isSuspended = false;
-
-            UpdatePaused();
-        }
-
-        private void UpdatePaused() => scheduler.SetPaused(
-            isSessionLocked || isSuspended ||
-            WindowState == FormWindowState.Minimized);
+            Text = text,
+            Size = new Size(104, 36),
+            Margin = new Padding(6),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = back,
+            ForeColor = fore,
+            Cursor = Cursors.Hand
+        };
 
         private static Label CreateLabel(
             string text, Font font, int height, Color? color = null)
@@ -292,7 +275,7 @@ namespace PCInfo.App
                     Volatile.Write(ref renderPending, 0);
 
                     if (!IsDisposed)
-                        Render(store.Current);
+                        RenderNow();
                 });
             }
             catch (InvalidOperationException)
@@ -300,6 +283,8 @@ namespace PCInfo.App
                 // 창이 닫히는 중
             }
         }
+
+        private void RenderNow() => Render(store.Current);
 
         private void Render(MetricSnapshot snapshot)
         {
@@ -372,7 +357,11 @@ namespace PCInfo.App
 
         private void RenderDevices(IReadOnlyList<WirelessDevice> devices)
         {
-            if (ReferenceEquals(devices, shownDevices))
+            // 설정 창이 열려 있으면 고르지 않은 기기도 들어 있다
+            DeviceSelection selection = settings.Current.MainOverlay.Devices;
+            devices = devices.Where(selection.Shows).ToList();
+
+            if (shownDevices != null && devices.SequenceEqual(shownDevices))
                 return;
 
             shownDevices = devices;

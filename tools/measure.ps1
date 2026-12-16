@@ -5,7 +5,9 @@ param(
     [Parameter(Mandatory)] [string] $Exe,
     [int] $WarmupSeconds = 10,
     [int] $Seconds = 60,
-    [switch] $Minimized
+    [switch] $Minimized,
+    # 창 없이 트레이에만 있는 상태
+    [switch] $Tray
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,18 +29,22 @@ function Get-Cycles($process) {
 }
 
 $hz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed * 1e6
+if (Get-Process PCInfo -ErrorAction SilentlyContinue) {
+    throw 'PCInfo is already running. Exit it from the tray first.'
+}
+
 $watch = [Diagnostics.Stopwatch]::StartNew()
-$app = Start-Process $Exe -PassThru
+$app = if ($Tray) { Start-Process $Exe '--autostart' -PassThru } else { Start-Process $Exe -PassThru }
 
 try {
-    while ($app.MainWindowHandle -eq 0) {
+    while (-not $Tray -and $app.MainWindowHandle -eq 0) {
         if ($app.HasExited -or $watch.Elapsed.TotalSeconds -gt 60) {
             throw 'The window did not open.'
         }
         Start-Sleep -Milliseconds 20
         $app.Refresh()
     }
-    $windowMs = $watch.ElapsedMilliseconds
+    $windowMs = if ($Tray) { $null } else { $watch.ElapsedMilliseconds }
 
     if ($Minimized) {
         Start-Sleep 2
@@ -55,7 +61,8 @@ try {
     $core = ((Get-Cycles $app) - $start) / $hz / $watch.Elapsed.TotalSeconds * 100
 
     # 측정하는 동안 누군가 창을 조작했으면 결과를 쓸 수 없다
-    if ([Native.Api]::IsIconic($app.MainWindowHandle) -ne [bool] $Minimized) {
+    if ($Tray -ne ($app.MainWindowHandle -eq 0) -or
+        [Native.Api]::IsIconic($app.MainWindowHandle) -ne [bool] $Minimized) {
         throw 'The window state changed during the measurement.'
     }
 
@@ -71,7 +78,7 @@ try {
 }
 finally {
     if (-not $app.HasExited) {
-        [void]$app.CloseMainWindow()
+        Start-Process $Exe '--exit' -Wait
         if (-not $app.WaitForExit(5000)) { Stop-Process -Id $app.Id }
     }
 }

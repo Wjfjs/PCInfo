@@ -29,6 +29,9 @@ namespace PCInfo.Core.Settings
     {
         internal const string VersionKey = "schemaVersion";
 
+        private const string AllMode = "all";
+        private const string SelectedMode = "selected";
+
         private static readonly JsonSerializerOptions WriteOptions = new()
         {
             WriteIndented = true,
@@ -83,6 +86,11 @@ namespace PCInfo.Core.Settings
                 foreach (string metric in overlay.Metrics)
                     metrics.Add((JsonNode)metric);
 
+                var selected = new JsonArray();
+
+                foreach (string id in overlay.Devices.Selected)
+                    selected.Add((JsonNode)id);
+
                 overlays.Add((JsonNode)new JsonObject
                 {
                     ["id"] = overlay.Id,
@@ -97,14 +105,35 @@ namespace PCInfo.Core.Settings
                     ["scale"] = overlay.Scale,
                     ["opacity"] = overlay.Opacity,
                     ["clickThrough"] = overlay.ClickThrough,
-                    ["metrics"] = metrics
+                    ["metrics"] = metrics,
+                    ["devices"] = new JsonObject
+                    {
+                        ["mode"] = overlay.Devices.OnlySelected
+                            ? SelectedMode : AllMode,
+                        ["selected"] = selected,
+                        ["hideDisconnected"] = overlay.Devices.HideDisconnected
+                    }
+                });
+            }
+
+            var knownDevices = new JsonArray();
+
+            foreach (KnownDevice device in settings.KnownDevices)
+            {
+                knownDevices.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = device.Id,
+                    ["name"] = device.Name,
+                    ["alias"] = device.Alias
                 });
             }
 
             return new JsonObject
             {
                 [VersionKey] = AppSettings.CurrentSchemaVersion,
-                ["overlays"] = overlays
+                ["overlays"] = overlays,
+                ["knownDevices"] = knownDevices,
+                ["trayNoticeShown"] = settings.TrayNoticeShown
             }.ToJsonString(WriteOptions);
         }
 
@@ -117,14 +146,37 @@ namespace PCInfo.Core.Settings
 
         private static AppSettings ReadSettings(JsonObject root)
         {
-            if (root["overlays"] is not JsonArray overlays)
-                return new AppSettings();
-
             return new AppSettings
             {
-                Overlays = overlays.OfType<JsonObject>().Select(ReadOverlay).ToList()
+                Overlays = ReadObjects(root, "overlays").Select(ReadOverlay).ToList(),
+                KnownDevices = ReadObjects(root, "knownDevices")
+                    .Select(ReadKnownDevice)
+                    .OfType<KnownDevice>()
+                    .DistinctBy(d => d.Id)
+                    .ToList(),
+                TrayNoticeShown = ReadBool(root, "trayNoticeShown", false)
             };
         }
+
+        private static IEnumerable<JsonObject> ReadObjects(JsonObject json, string key) =>
+            json[key] is JsonArray array ? array.OfType<JsonObject>() : [];
+
+        private static KnownDevice? ReadKnownDevice(JsonObject json) =>
+            ReadString(json, "id") is { } id
+                ? new KnownDevice(
+                    id, ReadString(json, "name") ?? id, ReadString(json, "alias"))
+                : null;
+
+        private static DeviceSelection ReadDevices(JsonObject? json) => json == null
+            ? new DeviceSelection()
+            : new DeviceSelection
+            {
+                OnlySelected = string.Equals(
+                    ReadString(json, "mode"), SelectedMode,
+                    StringComparison.OrdinalIgnoreCase),
+                Selected = ReadStrings(json, "selected"),
+                HideDisconnected = ReadBool(json, "hideDisconnected", false)
+            };
 
         private static OverlaySettings ReadOverlay(JsonObject json)
         {
@@ -146,7 +198,8 @@ namespace PCInfo.Core.Settings
                     json, "opacity", defaults.Opacity,
                     OverlaySettings.MinOpacity, OverlaySettings.MaxOpacity),
                 ClickThrough = ReadBool(json, "clickThrough", defaults.ClickThrough),
-                Metrics = ReadStrings(json, "metrics")
+                Metrics = ReadStrings(json, "metrics"),
+                Devices = ReadDevices(json["devices"] as JsonObject)
             };
         }
 

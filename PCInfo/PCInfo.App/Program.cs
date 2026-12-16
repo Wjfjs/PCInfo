@@ -1,14 +1,38 @@
 using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
+using PCInfo.Core.Settings;
 using PCInfo.Windows;
 
 namespace PCInfo.App
 {
     internal static class Program
     {
+        // 실행 중인 PCInfo를 끝낸다. 업데이트나 측정 스크립트에서 쓴다
+        private const string ExitArgument = "--exit";
+
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            using var instance = new SingleInstance();
+
+            if (args.Contains(ExitArgument))
+            {
+                if (!instance.IsFirst)
+                    instance.RequestExit();
+
+                return;
+            }
+
+            bool autoStarted = args.Contains(AutoStart.Argument);
+
+            if (!instance.IsFirst)
+            {
+                if (!autoStarted)
+                    instance.RequestShow();
+
+                return;
+            }
+
             Log.Initialize(new FileLog(Path.Combine(
                 Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData),
@@ -30,7 +54,22 @@ namespace PCInfo.App
 
             ApplicationConfiguration.Initialize();
 
-            Log.Info("프로그램 시작");
+            Log.Info(autoStarted ? "프로그램 시작 (자동 실행)" : "프로그램 시작");
+
+            var autoStart = new AutoStart(Environment.ProcessPath!);
+
+            try
+            {
+                autoStart.RepairPath();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("자동 실행 경로를 확인하지 못했습니다.", ex);
+            }
+
+            using var settings = new SettingsStore(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "PCInfo", "settings.json"));
 
             // 새 센서나 기기를 추가할 때는 여기에 등록한다
             var store = new MetricStore();
@@ -48,7 +87,9 @@ namespace PCInfo.App
                     new XboxWiredDeviceProvider()
                 ]))
             {
-                Application.Run(new Form1(store, scheduler, diskSpace.Drives));
+                Application.Run(new TrayContext(
+                    store, scheduler, settings, autoStart, diskSpace.Drives,
+                    instance, showWindow: !autoStarted));
             }
 
             Log.Info("프로그램 종료");

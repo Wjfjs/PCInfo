@@ -5,6 +5,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>PCInfo</AssemblyName>
+    <ApplicationIcon>PCInfo.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>

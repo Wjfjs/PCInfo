@@ -282,6 +282,12 @@ namespace PCInfo.Tests
             Assert.Equal(["B"], devices.Allowed!);
             Assert.Equal("B", Assert.Single(store.Current.Devices!).Id);
 
+            // 같은 목록을 다시 정해도 조회하지 않는다
+            devices.Allowed = null;
+            scheduler.SetAllowedDevices(["B"]);
+            scheduler.RunDue();
+            Assert.Null(devices.Allowed);
+
             scheduler.SetAllowedDevices(null);
             scheduler.RunDue();
             Assert.Equal(2, store.Current.Devices!.Count);

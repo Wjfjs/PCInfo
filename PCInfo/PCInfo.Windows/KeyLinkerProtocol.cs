@@ -2,8 +2,8 @@ using System.Text;
 
 namespace PCInfo.Windows
 {
-    // 패드가 알려준 상태. 잔량은 1~4칸으로만 나온다.
-    internal sealed record KeyLinkerStatus(int Steps, bool IsCharging, bool IsWired);
+    // 패드가 알려준 상태. 잔량은 25, 50, 75, 100% 중 하나로만 나온다.
+    internal sealed record KeyLinkerStatus(int Level, bool IsCharging, bool IsWired);
 
     // KeyLinker 계열 게임 패드(413D:2131)가 쓰는 보고서의 형식.
     // 보낼 수 있는 것은 아래의 조회 두 가지뿐이다. 같은 채널에 설정 변경과 초기화
@@ -12,8 +12,8 @@ namespace PCInfo.Windows
     {
         public const int ReportLength = 64;
 
-        // 잔량 눈금의 칸 수
-        public const int MaxSteps = 4;
+        // 패드가 알려주는 가장 낮은 잔량
+        public const int LowestLevel = 25;
 
         private const byte OutputId = 0x80;
         private const byte InputId = 0x81;
@@ -88,16 +88,16 @@ namespace PCInfo.Windows
 
             byte state = Decode(data[8], table.State);
 
-            // 위의 세 비트가 2, 3, 4칸을 뜻하고, 모두 0이면 1칸이다
-            int steps =
-                (state & 0x80) != 0 ? 4 :
-                (state & 0x40) != 0 ? 3 :
-                (state & 0x20) != 0 ? 2 : 1;
+            // 위의 세 비트가 네 단계를 뜻한다. 제조사 프로그램과 같은 퍼센트로 바꾼다
+            int level =
+                (state & 0x80) != 0 ? 100 :
+                (state & 0x40) != 0 ? 75 :
+                (state & 0x20) != 0 ? 50 : LowestLevel;
 
             // 동글은 남는 자리를 0으로 채우지만, 케이블로 연결한 패드는 채우지 않는다
             bool wired = report[(HeaderLength + StatusLength)..].ContainsAnyExcept((byte)0);
 
-            return new KeyLinkerStatus(steps, (state & 0x10) != 0, wired);
+            return new KeyLinkerStatus(level, (state & 0x10) != 0, wired);
         }
 
         private static byte[] BuildReport(ReadOnlySpan<byte> content)

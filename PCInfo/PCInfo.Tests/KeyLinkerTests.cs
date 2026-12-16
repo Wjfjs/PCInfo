@@ -6,17 +6,16 @@ namespace PCInfo.Tests
     public class KeyLinkerTests
     {
         [Theory]
-        [InlineData(100, 4, "4/4칸", false)]
-        [InlineData(50, 4, "2/4칸", false)]
-        [InlineData(25, 4, "1/4칸", true)]
-        [InlineData(25, null, "25%", false)]
-        [InlineData(20, null, "20%", true)]
-        public void LevelText_ShowsStepsInsteadOfPercent(
-            int level, int? steps, string text, bool low)
+        [InlineData(50, 25, "50%", false)]
+        [InlineData(25, 25, "25%", true)]
+        [InlineData(25, 20, "25%", false)]
+        [InlineData(20, 20, "20%", true)]
+        public void Battery_IsShownAsPercent(
+            int level, int lowLevel, string text, bool low)
         {
             var device = new WirelessDevice("id", "A", ConnectionType.Dongle, level, true)
             {
-                LevelSteps = steps
+                LowLevel = lowLevel
             };
 
             Assert.Equal(text, device.LevelText);
@@ -48,7 +47,7 @@ namespace PCInfo.Tests
         public void ParseStatus_ReadsFullPadOnDongle(string hex, byte sequence)
         {
             Assert.Equal(
-                new KeyLinkerStatus(4, IsCharging: false, IsWired: false),
+                new KeyLinkerStatus(100, IsCharging: false, IsWired: false),
                 KeyLinkerProtocol.ParseStatus(Report(hex), sequence));
         }
 
@@ -56,24 +55,24 @@ namespace PCInfo.Tests
         public void ParseStatus_ReadsChargingPadOnCable()
         {
             Assert.Equal(
-                new KeyLinkerStatus(4, IsCharging: true, IsWired: true),
+                new KeyLinkerStatus(100, IsCharging: true, IsWired: true),
                 KeyLinkerProtocol.ParseStatus(Report(CableStatus), 1));
         }
 
         // 실제 응답(상태 8A)의 상태 값을 바꿔 다른 단계를 만든다
         [Theory]
-        [InlineData(0x0A, 1, false)]
-        [InlineData(0x2A, 2, false)]
-        [InlineData(0x4A, 3, false)]
-        [InlineData(0x8A, 4, false)]
-        [InlineData(0x5A, 3, true)]
-        public void ParseStatus_ReadsSteps(byte state, int steps, bool charging)
+        [InlineData(0x0A, 25, false)]
+        [InlineData(0x2A, 50, false)]
+        [InlineData(0x4A, 75, false)]
+        [InlineData(0x8A, 100, false)]
+        [InlineData(0x5A, 75, true)]
+        public void ParseStatus_ReadsLevel(byte state, int level, bool charging)
         {
             byte[] report = Report("81F901000FBDEBB301CF62283CFF888047DF08EF");
             report[13] ^= (byte)(0x8A ^ state);
 
             Assert.Equal(
-                new KeyLinkerStatus(steps, charging, IsWired: false),
+                new KeyLinkerStatus(level, charging, IsWired: false),
                 KeyLinkerProtocol.ParseStatus(report, 1));
         }
 

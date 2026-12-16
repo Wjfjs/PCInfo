@@ -17,23 +17,14 @@ namespace PCInfo.Core
         // 그 블루투스 이름의 앞부분. DeviceMerger가 중복을 없애는 데 쓴다.
         public string? BluetoothNamePrefix { get; init; }
 
-        private const int LowLevel = 20;
+        // 이 값 이하이면 충전이 필요한 것으로 본다.
+        // 잔량을 거칠게 알려주는 기기는 가장 낮은 단계의 값으로 바꾼다.
+        public int LowLevel { get; init; } = 20;
 
-        // 잔량을 몇 칸짜리 눈금으로만 알려주는 기기의 칸 수. 퍼센트로 알려주면 null.
-        // 이때 Level은 찬 칸을 퍼센트로 바꾼 값이다.
-        public int? LevelSteps { get; init; }
+        // 표시할 잔량. 배터리는 어느 화면에서나 퍼센트로 표시한다
+        public string? LevelText => Level is { } level ? $"{level}%" : null;
 
-        // 표시할 잔량. 눈금으로만 아는 값을 정확한 퍼센트처럼 보여주지 않는다
-        public string? LevelText =>
-            Level is not { } level ? null
-            : LevelSteps is { } steps
-                ? $"{Math.Round(level * steps / 100.0)}/{steps}칸"
-                : $"{level}%";
-
-        // 충전이 필요한 상태. 눈금이면 마지막 한 칸이 남았을 때
-        public bool IsLow =>
-            IsConnected && !IsCharging &&
-            Level <= (LevelSteps is { } steps ? 100 / steps : LowLevel);
+        public bool IsLow => IsConnected && !IsCharging && Level <= LowLevel;
     }
 
     // 기기가 PC와 연결되는 방식

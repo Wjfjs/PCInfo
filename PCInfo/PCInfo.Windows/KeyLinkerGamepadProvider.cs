@@ -61,9 +61,9 @@ namespace PCInfo.Windows
                 devices.Add(new WirelessDevice(
                     id, pad.Name,
                     pad.IsWired ? ConnectionType.Wired : ConnectionType.Dongle,
-                    pad.Steps * 100 / KeyLinkerProtocol.MaxSteps, true, pad.IsCharging)
+                    pad.Level, true, pad.IsCharging)
                 {
-                    LevelSteps = KeyLinkerProtocol.MaxSteps
+                    LowLevel = KeyLinkerProtocol.LowestLevel
                 });
             }
 
@@ -111,7 +111,7 @@ namespace PCInfo.Windows
                     report => KeyLinkerProtocol.ParseStatus(report, current)) is not { } status)
                     return;
 
-                pad.Steps = status.Steps;
+                pad.Level = status.Level;
                 pad.IsCharging = status.IsCharging;
                 pad.IsWired = status.IsWired;
                 pad.NextRead = DateTime.UtcNow + StatusInterval;
@@ -155,7 +155,7 @@ namespace PCInfo.Windows
         {
             public string Name { get; set; } = DefaultName;
             public bool HasModel { get; set; }
-            public int? Steps { get; set; }
+            public int? Level { get; set; }
             public bool IsCharging { get; set; }
             public bool IsWired { get; set; }
             public DateTime NextRead { get; set; }

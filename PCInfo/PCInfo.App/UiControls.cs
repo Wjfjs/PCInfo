@@ -202,9 +202,7 @@ namespace PCInfo.App
         }
 
         private string LevelText =>
-            device.Level is int level ? $"{level}%"
-            : device.Connection == ConnectionType.Wired ? "USB 전원"
-            : "정보 없음";
+            device.LevelText ?? (device.Connection == ConnectionType.Wired ? "USB 전원" : "정보 없음");
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -287,7 +285,7 @@ namespace PCInfo.App
                 on ? Theme.SubText : Theme.Muted, flags);
 
             // 배터리 잔량
-            bool low = on && !device.IsCharging && device.Level <= 20;
+            bool low = device.IsLow;
             TextRenderer.DrawText(
                 g, LevelText, on ? Theme.Heading : Theme.Body,
                 new Rectangle(meterLeft, U(7), meterWidth, U(24)),

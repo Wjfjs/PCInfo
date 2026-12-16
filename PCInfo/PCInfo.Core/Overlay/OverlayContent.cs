@@ -21,7 +21,6 @@ namespace PCInfo.Core.Overlay
         public const string Devices = "devices";
 
         private const string NoValue = "—";
-        private const int LowBattery = 20;
 
         public static IReadOnlyList<OverlayRow> Build(
             OverlaySettings settings, MetricSnapshot snapshot,
@@ -62,18 +61,15 @@ namespace PCInfo.Core.Overlay
 
         private static OverlayRow CreateDeviceRow(WirelessDevice device)
         {
-            string value = device.Level is { } level
-                ? device.IsCharging ? $"{level}% 충전 중" : $"{level}%"
+            string value = device.LevelText is { } level
+                ? device.IsCharging ? $"{level} 충전 중" : level
                 : !device.IsConnected ? "연결 안 됨"
                 : device.Connection == ConnectionType.Wired ? "유선"
                 : "연결됨";
 
-            bool low = device.IsConnected && !device.IsCharging &&
-                device.Level <= LowBattery;
-
             return new OverlayRow(
                 device.Name, value, device.Level,
-                low ? Severity.Critical : Severity.Normal,
+                device.IsLow ? Severity.Critical : Severity.Normal,
                 IsMuted: !device.IsConnected, DeviceId: device.Id);
         }
     }

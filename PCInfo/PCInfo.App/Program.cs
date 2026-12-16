@@ -85,7 +85,7 @@ namespace PCInfo.App
                     new BluetoothDeviceProvider(),
                     new LofreeDeviceProvider(),
                     new XboxWiredDeviceProvider(),
-                    new DongleGamepadProvider()
+                    new KeyLinkerGamepadProvider()
                 ]))
             {
                 Application.Run(new TrayContext(

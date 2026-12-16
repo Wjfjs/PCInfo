@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using PCInfo.Core;
 using PCInfo.Core.Logging;
 using PCInfo.Core.Metrics;
@@ -22,6 +20,9 @@ namespace PCInfo.Windows
         // PID로 유선과 무선을 구분한다. 둘 다 있으면 유선이 우선이다.
         private const string WiredId = "VID_3554&PID_FB14";
         private const string DongleId = "VID_3554&PID_FB16";
+
+        // 명령을 주고받는 인터페이스
+        private const ushort UsagePage = 0xFF02;
 
         // 배터리 값은 천천히 변하므로 연결 확인보다 드물게 읽는다
         private static readonly TimeSpan LevelInterval = TimeSpan.FromSeconds(30);
@@ -52,19 +53,15 @@ namespace PCInfo.Windows
 
                 try
                 {
-                    using SafeFileHandle handle = CreateFileW(
-                        path, GenericReadWrite, ShareReadWrite,
-                        IntPtr.Zero, OpenExisting, FlagOverlapped, IntPtr.Zero);
+                    using FileStream? stream = HidDevices.Open(
+                        path, UsagePage, LofreeProtocol.ReportLength);
 
-                    if (handle.IsInvalid || !IsCommandInterface(handle))
+                    if (stream == null)
                         continue;
 
                     found ??= wired
                         ? ConnectionType.Wired
                         : ConnectionType.Dongle;
-
-                    using var stream = new FileStream(
-                        handle, FileAccess.ReadWrite, 0, true);
 
                     // 동글은 마우스가 꺼져 있어도 보이므로 연결 여부를 확인
                     if (!wired &&
@@ -171,81 +168,13 @@ namespace PCInfo.Windows
             return null;
         }
 
-        // 명령을 주고받는 인터페이스인지 확인 (사용 페이지 FF02, 17바이트)
-        private static bool IsCommandInterface(SafeFileHandle handle)
-        {
-            if (!HidD_GetPreparsedData(handle, out IntPtr data))
-                return false;
-
-            try
-            {
-                // HIDP_CAPS: [1] UsagePage, [2] 입력 길이, [3] 출력 길이
-                var caps = new ushort[32];
-
-                return HidP_GetCaps(data, caps) == HidpStatusSuccess &&
-                    caps[1] == 0xFF02 &&
-                    caps[2] == LofreeProtocol.ReportLength &&
-                    caps[3] == LofreeProtocol.ReportLength;
-            }
-            finally
-            {
-                HidD_FreePreparsedData(data);
-            }
-        }
-
+        // 유선이 있으면 유선을 먼저 확인한다
         private static IEnumerable<string> GetDevicePaths()
         {
-            // GUID_DEVINTERFACE_HID
-            var hidGuid = new Guid("4D1E55B2-F16F-11CF-88CB-001111000030");
-
-            if (CM_Get_Device_Interface_List_SizeW(
-                    out uint length, hidGuid, null, 0) != 0)
-                return [];
-
-            var buffer = new char[length];
-
-            if (CM_Get_Device_Interface_ListW(
-                    hidGuid, null, buffer, length, 0) != 0)
-                return [];
-
-            string[] paths = new string(buffer).Split(
-                '\0', StringSplitOptions.RemoveEmptyEntries);
+            string[] paths = HidDevices.GetPaths();
 
             return new[] { WiredId, DongleId }.SelectMany(id => paths.Where(
                 p => p.Contains(id, StringComparison.OrdinalIgnoreCase)));
         }
-
-        private const uint GenericReadWrite = 0xC0000000;
-        private const uint ShareReadWrite = 3;
-        private const uint OpenExisting = 3;
-        private const uint FlagOverlapped = 0x40000000;
-        private const int HidpStatusSuccess = 0x00110000;
-
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        private static extern int CM_Get_Device_Interface_List_SizeW(
-            out uint length, in Guid classGuid, string? deviceId, uint flags);
-
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        private static extern int CM_Get_Device_Interface_ListW(
-            in Guid classGuid, string? deviceId,
-            [Out] char[] buffer, uint length, uint flags);
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern SafeFileHandle CreateFileW(
-            string path, uint access, uint share, IntPtr security,
-            uint disposition, uint flags, IntPtr template);
-
-        [DllImport("hid.dll")]
-        [return: MarshalAs(UnmanagedType.U1)]
-        private static extern bool HidD_GetPreparsedData(
-            SafeFileHandle handle, out IntPtr data);
-
-        [DllImport("hid.dll")]
-        [return: MarshalAs(UnmanagedType.U1)]
-        private static extern bool HidD_FreePreparsedData(IntPtr data);
-
-        [DllImport("hid.dll")]
-        private static extern int HidP_GetCaps(
-            IntPtr data, [Out] ushort[] caps);
     }
 }

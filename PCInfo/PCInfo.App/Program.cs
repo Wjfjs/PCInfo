@@ -84,12 +84,13 @@ namespace PCInfo.App
                 [
                     new BluetoothDeviceProvider(),
                     new LofreeDeviceProvider(),
-                    new XboxWiredDeviceProvider()
+                    new XboxWiredDeviceProvider(),
+                    new KeyLinkerGamepadProvider()
                 ]))
             {
                 Application.Run(new TrayContext(
                     store, scheduler, settings, autoStart, diskSpace.Drives,
-                    instance, showWindow: !autoStarted));
+                    instance, autoStarted));
             }
 
             Log.Info("프로그램 종료");

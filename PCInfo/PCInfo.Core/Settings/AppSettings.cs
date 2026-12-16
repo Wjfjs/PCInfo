@@ -5,20 +5,83 @@ namespace PCInfo.Core.Settings
     public sealed record AppSettings
     {
         // 저장 형식이 바뀔 때 올리고, SettingsMigrator에 변환을 추가한다
-        public const int CurrentSchemaVersion = 1;
+        public const int CurrentSchemaVersion = 2;
 
-        public IReadOnlyList<OverlaySettings> Overlays { get; init; } = [];
+        // 항상 하나 이상 있다
+        public IReadOnlyList<OverlaySettings> Overlays { get; init; } =
+            [new OverlaySettings()];
+
+        // 모든 오버레이를 한꺼번에 숨긴다. 각 오버레이의 Enabled는 그대로 둔다
+        public bool ShowOverlays { get; init; } = true;
+
+        // 전역 단축키로 편집 모드를 켜고 끈다. 다른 프로그램과 겹칠 수 있어 기본은 끔
+        public bool EditHotkey { get; init; }
+
         public IReadOnlyList<KnownDevice> KnownDevices { get; init; } = [];
 
         // 창을 닫아도 트레이에서 계속 실행된다는 안내를 보여줬는지
         public bool TrayNoticeShown { get; init; }
 
         // 첫 번째 오버레이. 주 창의 무선 기기 선택도 이 설정을 따른다
-        public OverlaySettings MainOverlay =>
-            Overlays.Count > 0 ? Overlays[0] : new OverlaySettings();
+        public OverlaySettings MainOverlay => Overlays[0];
 
-        public AppSettings WithMainOverlay(OverlaySettings overlay) =>
-            this with { Overlays = [overlay, .. Overlays.Skip(1)] };
+        // 화면에 나와 있는 오버레이
+        public IEnumerable<OverlaySettings> VisibleOverlays =>
+            ShowOverlays ? Overlays.Where(o => o.Enabled) : [];
+
+        // ID가 같은 오버레이를 바꾼다. 그사이 삭제되었으면 아무것도 하지 않는다
+        public AppSettings WithOverlay(
+            string id, Func<OverlaySettings, OverlaySettings> change) =>
+            Overlays.Any(o => o.Id == id)
+                ? this with
+                {
+                    Overlays = Overlays.Select(o => o.Id == id ? change(o) : o).ToList()
+                }
+                : this;
+
+        // 기존 오버레이와 겹치지 않도록 반대쪽 모서리에 새로 만든다
+        public AppSettings WithNewOverlay(string? monitor, out string id)
+        {
+            int number = 2;
+
+            while (Overlays.Any(o => o.Id == $"overlay-{number}"))
+                number++;
+
+            id = $"overlay-{number}";
+
+            return this with
+            {
+                Overlays =
+                [
+                    .. Overlays,
+                    new OverlaySettings
+                    {
+                        Id = id, Monitor = monitor, Anchor = OverlayAnchor.TopLeft
+                    }
+                ]
+            };
+        }
+
+        // 마지막 하나는 지우지 않는다
+        public AppSettings WithoutOverlay(string id) =>
+            Overlays.Count > 1 && Overlays.Any(o => o.Id == id)
+                ? this with { Overlays = Overlays.Where(o => o.Id != id).ToList() }
+                : this;
+
+        // 오버레이에서 기기 하나를 숨긴다
+        public AppSettings WithDeviceHidden(string overlayId, string deviceId) =>
+            WithOverlay(overlayId, o => o with
+            {
+                Devices = o.Devices with
+                {
+                    // 모든 기기를 보여주던 중이면 나머지를 고른 상태로 바꾼다
+                    OnlySelected = true,
+                    Selected = (o.Devices.OnlySelected
+                        ? o.Devices.Selected
+                        : KnownDevices.Select(k => k.Id))
+                        .Where(d => d != deviceId).ToList()
+                }
+            });
 
         // 새로 감지된 기기를 기록한다. 바뀐 것이 없으면 같은 객체를 돌려준다
         public AppSettings WithDetectedDevices(IEnumerable<WirelessDevice> devices)
@@ -79,8 +142,11 @@ namespace PCInfo.Core.Settings
         public double Opacity { get; init; } = 0.85;
         public bool ClickThrough { get; init; } = true;
 
-        // 표시할 항목 ID (예: cpu.load)
-        public IReadOnlyList<string> Metrics { get; init; } = [];
+        public static readonly IReadOnlyList<string> DefaultMetrics =
+            ["cpu.load", "ram.load", "gpu.load", "gpu.temp", "devices"];
+
+        // 표시할 항목 ID (예: cpu.load). "devices"는 무선 기기 목록
+        public IReadOnlyList<string> Metrics { get; init; } = DefaultMetrics;
 
         public DeviceSelection Devices { get; init; } = new();
     }

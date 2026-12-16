@@ -83,7 +83,7 @@ namespace PCInfo.Tests
         [Fact]
         public void UnreadableFile_IsNeverOverwritten()
         {
-            const string original = """{ "schemaVersion": 1 }""";
+            const string original = """{ "schemaVersion": 2 }""";
             WriteFile(original);
 
             SettingsStore store;

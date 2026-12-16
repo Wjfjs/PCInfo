@@ -8,7 +8,7 @@ namespace PCInfo.Tests
     {
         private static OverlaySettings ReadSingleOverlay(string overlayJson) =>
             Assert.Single(SettingsSerializer.Deserialize(
-                $$"""{ "schemaVersion": 1, "overlays": [ {{overlayJson}} ] }""")
+                $$"""{ "schemaVersion": 2, "overlays": [ {{overlayJson}} ] }""")
                 .Settings.Overlays);
 
         private static void AssertSame(
@@ -70,7 +70,7 @@ namespace PCInfo.Tests
             AppSettings settings = SettingsSerializer.Deserialize(
                 """
                 {
-                  "schemaVersion": 1,
+                  "schemaVersion": 2,
                   "overlays": [ { "devices": { "mode": 5, "selected": "x" } } ],
                   "knownDevices": [ 3, { "name": "ID 없음" }, { "id": "a" }, { "id": "a" } ]
                 }
@@ -169,13 +169,13 @@ namespace PCInfo.Tests
         [InlineData("{}")]
         [InlineData("""{ "schemaVersion": "1" }""")]
         [InlineData("""{ "schemaVersion": 0 }""")]
-        [InlineData("""{ "schemaVersion": 1, "schemaVersion": 1 }""")]
+        [InlineData("""{ "schemaVersion": 2, "schemaVersion": 2 }""")]
         public void UnreadableFile_ReturnsDefaultsAsCorrupt(string json)
         {
             var result = SettingsSerializer.Deserialize(json);
 
             Assert.Equal(SettingsLoadStatus.Corrupt, result.Status);
-            Assert.Empty(result.Settings.Overlays);
+            AssertSame(new OverlaySettings(), Assert.Single(result.Settings.Overlays));
         }
 
         [Fact]
@@ -186,6 +186,64 @@ namespace PCInfo.Tests
 
             Assert.Equal(SettingsLoadStatus.NewerVersion, result.Status);
             Assert.Equal("a", Assert.Single(result.Settings.Overlays).Id);
+        }
+
+        [Theory]
+        [InlineData("[]", 5)]
+        [InlineData("""["cpu.load"]""", 1)]
+        public void Version1_GetsDefaultMetricsOnlyWhenEmpty(string metrics, int count)
+        {
+            var result = SettingsSerializer.Deserialize(
+                $$"""
+                {
+                  "schemaVersion": 1,
+                  "overlays": [ {
+                    "metrics": {{metrics}}, "devices": { "hideDisconnected": true }
+                  } ]
+                }
+                """);
+
+            Assert.Equal(SettingsLoadStatus.Migrated, result.Status);
+            Assert.Equal(count, result.Settings.MainOverlay.Metrics.Count);
+            Assert.True(result.Settings.MainOverlay.Devices.HideDisconnected);
+        }
+
+        // 사용자가 모두 끈 것은 유지해야 한다
+        [Fact]
+        public void EmptyMetrics_AreKept()
+        {
+            Assert.Empty(ReadSingleOverlay("""{ "metrics": [] }""").Metrics);
+        }
+
+        [Fact]
+        public void Overlays_CanBeAddedChangedAndRemoved()
+        {
+            AppSettings settings = new AppSettings()
+                .WithNewOverlay("M2", out string second)
+                .WithNewOverlay(null, out string third);
+
+            Assert.NotEqual(second, third);
+            settings = settings.WithOverlay(second, o => o with { Enabled = false });
+            Assert.Equal(["main", third], settings.VisibleOverlays.Select(o => o.Id));
+            Assert.Empty((settings with { ShowOverlays = false }).VisibleOverlays);
+
+            settings = settings.WithoutOverlay("main").WithoutOverlay(second);
+            Assert.Same(settings, settings.WithoutOverlay(third));
+            Assert.Same(settings, settings.WithOverlay("main", o => o with { Scale = 2 }));
+        }
+
+        [Fact]
+        public void HidingDevice_KeepsOtherKnownDevices()
+        {
+            var settings = new AppSettings
+            {
+                KnownDevices = [new("a", "A"), new("b", "B"), new("c", "C")]
+            };
+
+            settings = settings.WithDeviceHidden("main", "b").WithDeviceHidden("main", "c");
+
+            Assert.True(settings.MainOverlay.Devices.OnlySelected);
+            Assert.Equal(["a"], settings.MainOverlay.Devices.Selected);
         }
 
         // 버전을 올릴 때 변환 함수를 빠뜨리지 않았는지 확인

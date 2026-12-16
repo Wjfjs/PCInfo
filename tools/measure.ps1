@@ -6,7 +6,8 @@ param(
     [int] $WarmupSeconds = 10,
     [int] $Seconds = 60,
     [switch] $Minimized,
-    # 창 없이 트레이에만 있는 상태
+    # 창 없이 트레이와 오버레이만 있는 상태.
+    # 자동 실행은 10초 뒤에 조회를 시작하므로 WarmupSeconds를 15 이상으로 준다
     [switch] $Tray
 )
 
@@ -61,7 +62,7 @@ try {
     $core = ((Get-Cycles $app) - $start) / $hz / $watch.Elapsed.TotalSeconds * 100
 
     # 측정하는 동안 누군가 창을 조작했으면 결과를 쓸 수 없다
-    if ($Tray -ne ($app.MainWindowHandle -eq 0) -or
+    if (-not $Tray -and
         [Native.Api]::IsIconic($app.MainWindowHandle) -ne [bool] $Minimized) {
         throw 'The window state changed during the measurement.'
     }

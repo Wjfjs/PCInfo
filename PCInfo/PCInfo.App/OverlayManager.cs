@@ -170,8 +170,15 @@ namespace PCInfo.App
 
         private IReadOnlyList<OverlayRow> GetRows(OverlaySettings overlay)
         {
+            MetricSnapshot snapshot = store.Current;
             IReadOnlyList<OverlayRow> rows = OverlayContent.Build(
-                overlay, store.Current, metrics);
+                overlay,
+                snapshot with
+                {
+                    Devices = snapshot.Devices is { } devices
+                        ? settings.Current.ApplyAliases(devices) : null
+                },
+                metrics);
 
             return rows.Count == 0 && isEditing ? EmptyRows : rows;
         }
@@ -232,7 +239,8 @@ namespace PCInfo.App
 
             if (row?.DeviceId is { } deviceId)
             {
-                ToolStripItem hide = menu.Items.Add($"'{row.Label}' 숨기기");
+                ToolStripItem hide = menu.Items.Add(
+                    $"'{row.Label.Replace("&", "&&")}' 숨기기");
                 hide.Click += (s, e) =>
                     settings.Update(current => current.WithDeviceHidden(id, deviceId));
                 menu.Items.Add(new ToolStripSeparator());

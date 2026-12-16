@@ -359,7 +359,8 @@ namespace PCInfo.App
         {
             // 설정 창이 열려 있으면 고르지 않은 기기도 들어 있다
             DeviceSelection selection = settings.Current.MainOverlay.Devices;
-            devices = devices.Where(selection.Shows).ToList();
+            devices = settings.Current.ApplyAliases(
+                devices.Where(selection.Shows).ToList());
 
             if (shownDevices != null && devices.SequenceEqual(shownDevices))
                 return;

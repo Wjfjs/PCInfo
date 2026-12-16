@@ -37,8 +37,15 @@ namespace PCInfo.Windows
         [GeneratedRegex(@"[&_]([0-9A-F]{12})(?:_C[0-9A-F]{8}$|\\)", RegexOptions.IgnoreCase)]
         private static partial Regex ServiceNodeRegex();
 
-        public IReadOnlyList<WirelessDevice> Read()
+        private const string IdPrefix = "bt:";
+
+        // 기기와 통신하지 않고 Windows가 저장한 값만 읽으므로, 고르지 않은 기기도
+        // 돌려준다. 유선 Xbox와 정확히 합치려면 전체 목록이 필요하다.
+        public IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds)
         {
+            if (allowedIds != null && !allowedIds.Any(id => id.StartsWith(IdPrefix)))
+                return [];
+
             var names = new Dictionary<string, string>();
             var connected = new HashSet<string>();
             var levels = new Dictionary<string, int>();
@@ -73,6 +80,7 @@ namespace PCInfo.Windows
 
             return names
                 .Select(n => new WirelessDevice(
+                    IdPrefix + n.Key,
                     n.Value,
                     ConnectionType.Bluetooth,
                     levels.TryGetValue(n.Key, out int level) ? level : null,

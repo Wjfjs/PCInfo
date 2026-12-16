@@ -56,7 +56,8 @@ namespace PCInfo.Core.Metrics
             else if (update.Devices.Count > 0)
             {
                 merged = DeviceMerger.Merge(
-                    devicesByProvider.Values.SelectMany(d => d));
+                    devicesByProvider.Values.SelectMany(d => d),
+                    update.AllowedDeviceIds);
 
                 // 같은 내용이면 이전 목록을 그대로 써서 화면이 쉽게 비교하게 한다
                 if (previous.Devices != null && merged.SequenceEqual(previous.Devices))
@@ -87,6 +88,9 @@ namespace PCInfo.Core.Metrics
 
         // 공급자 ID별 목록. null이면 그 공급자의 기기를 뺀다
         public Dictionary<string, IReadOnlyList<WirelessDevice>?> Devices { get; } = new();
+
+        // 표시하기로 고른 기기. null이면 모두
+        public IReadOnlySet<string>? AllowedDeviceIds { get; set; }
 
         // 기기를 더 이상 표시하지 않음
         public bool ClearDevices { get; set; }

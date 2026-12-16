@@ -18,6 +18,7 @@ namespace PCInfo.Core.Metrics
         private readonly AutoResetEvent wake = new(false);
 
         private Thread? thread;
+        private IReadOnlySet<string>? allowedDeviceIds;
         private bool paused;
         private bool stopping;
 
@@ -84,6 +85,20 @@ namespace PCInfo.Core.Metrics
                     job.Due = TimeSpan.Zero;
                     job.NeedsClear = !active;
                 }
+            }
+
+            wake.Set();
+        }
+
+        // 표시할 기기를 고른다. null이면 감지된 모든 기기
+        public void SetAllowedDevices(IEnumerable<string>? deviceIds)
+        {
+            lock (gate)
+            {
+                allowedDeviceIds = deviceIds?.ToHashSet();
+
+                foreach (Job job in jobs.OfType<DeviceJob>())
+                    job.Due = TimeSpan.Zero;
             }
 
             wake.Set();
@@ -164,20 +179,28 @@ namespace PCInfo.Core.Metrics
             // 결과를 반영하게 한다
             TimeSpan passStart = Now;
 
+            // 한 번 도는 동안은 같은 목록을 써서 조회와 걸러내기가 어긋나지 않게 한다
+            IReadOnlySet<string>? allowed;
+
+            lock (gate)
+                allowed = allowedDeviceIds;
+
+            update.AllowedDeviceIds = allowed;
+
             while (NextDueJob(update, passStart) is { } job)
             {
                 Exception? error = null;
 
                 try
                 {
-                    job.Run();
+                    job.Run(allowed);
                 }
                 catch (Exception ex)
                 {
                     error = ex;
                 }
 
-                Complete(job, error, update);
+                Complete(job, error, update, passStart);
             }
 
             try
@@ -219,12 +242,18 @@ namespace PCInfo.Core.Metrics
             }
         }
 
-        private void Complete(Job job, Exception? error, StoreUpdate update)
+        private void Complete(
+            Job job, Exception? error, StoreUpdate update, TimeSpan passStart)
         {
             lock (gate)
             {
                 job.Failures = error == null ? 0 : job.Failures + 1;
-                job.Due = NextDue(job);
+
+                // 실행하는 동안 고른 기기가 바뀌었으면 바로 다시 조회한다
+                job.Due = job is DeviceJob &&
+                    !ReferenceEquals(update.AllowedDeviceIds, allowedDeviceIds)
+                        ? passStart + TimeSpan.FromTicks(1)
+                        : NextDue(job);
 
                 // 실행하는 동안 화면에서 빠졌으면 결과를 버린다
                 if (job.Active && error == null)
@@ -279,7 +308,7 @@ namespace PCInfo.Core.Metrics
             public int Failures { get; set; }
             public TimeSpan Due { get; set; }
 
-            public abstract void Run();
+            public abstract void Run(IReadOnlySet<string>? allowedDeviceIds);
             public abstract void Publish(StoreUpdate update);
             public abstract void PublishFailure(StoreUpdate update);
 
@@ -298,7 +327,7 @@ namespace PCInfo.Core.Metrics
             public override string Id => provider.Id;
             public override TimeSpan Interval => provider.DefaultInterval;
 
-            public override void Run()
+            public override void Run(IReadOnlySet<string>? allowedDeviceIds)
             {
                 result = new MetricWriter(Ids);
                 provider.Sample(result);
@@ -333,7 +362,8 @@ namespace PCInfo.Core.Metrics
             public override string Id => provider.Id;
             public override TimeSpan Interval => provider.DefaultInterval;
 
-            public override void Run() => result = provider.Read();
+            public override void Run(IReadOnlySet<string>? allowedDeviceIds) =>
+                result = provider.Read(allowedDeviceIds);
 
             public override void Publish(StoreUpdate update)
             {

@@ -43,11 +43,17 @@ namespace PCInfo.Tests
 
             public string Id => id;
             public TimeSpan DefaultInterval => OneSecond;
-            public IReadOnlyList<WirelessDevice> Read() => OnRead();
+            public IReadOnlySet<string>? Allowed;
+
+            public IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds)
+            {
+                Allowed = allowedIds;
+                return OnRead();
+            }
         }
 
         private static WirelessDevice Device(string name) =>
-            new(name, ConnectionType.Bluetooth, 50, true);
+            new(name, name, ConnectionType.Bluetooth, 50, true);
 
         private readonly FakeTime time = new();
         private readonly MetricStore store = new();
@@ -258,6 +264,54 @@ namespace PCInfo.Tests
             scheduler.RunDue();
 
             Assert.Equal("기기", Assert.Single(store.Current.Devices!).Name);
+        }
+
+        [Fact]
+        public void AllowedDevicesArePassedToProvidersAndFiltered()
+        {
+            var devices = new FakeDevices("d") { OnRead = () => [Device("A"), Device("B")] };
+            using Scheduler scheduler = Create([], [devices]);
+            scheduler.SetDisplayed([], true);
+            scheduler.RunDue();
+            Assert.Null(devices.Allowed);
+            Assert.Equal(2, store.Current.Devices!.Count);
+
+            // 주기를 기다리지 않고 바로 적용된다
+            scheduler.SetAllowedDevices(["B"]);
+            scheduler.RunDue();
+            Assert.Equal(["B"], devices.Allowed!);
+            Assert.Equal("B", Assert.Single(store.Current.Devices!).Id);
+
+            scheduler.SetAllowedDevices(null);
+            scheduler.RunDue();
+            Assert.Equal(2, store.Current.Devices!.Count);
+        }
+
+        [Fact]
+        public void AllowedDevicesChangedWhileRunningAreAppliedNextPass()
+        {
+            Scheduler? scheduler = null;
+            int reads = 0;
+            var devices = new FakeDevices("d")
+            {
+                OnRead = () =>
+                {
+                    if (reads++ == 0)
+                        scheduler!.SetAllowedDevices(["B"]);
+                    return [Device("A"), Device("B")];
+                }
+            };
+            scheduler = Create([], [devices]);
+
+            using (scheduler)
+            {
+                scheduler.SetDisplayed([], true);
+                scheduler.RunDue();
+                time.Advance(TimeSpan.FromMilliseconds(1));
+                scheduler.RunDue();
+            }
+
+            Assert.Equal("B", Assert.Single(store.Current.Devices!).Id);
         }
 
         [Fact]

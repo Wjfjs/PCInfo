@@ -15,6 +15,9 @@ namespace PCInfo.Windows
 
         private const string DeviceName = "Lofree Hypace";
 
+        // 케이블을 꽂으면 PID가 바뀌지만 같은 마우스이므로 동글의 ID로 통일한다
+        internal const string DeviceId = "usb:3554:FB16";
+
         // 케이블을 꽂으면 마우스가 동글과 다른 PID로 나타나므로
         // PID로 유선과 무선을 구분한다. 둘 다 있으면 유선이 우선이다.
         private const string WiredId = "VID_3554&PID_FB14";
@@ -34,8 +37,12 @@ namespace PCInfo.Windows
         private DateTime lastLevelTime = DateTime.MinValue;
         private DateTime lastOnlineTime = DateTime.MinValue;
 
-        public IReadOnlyList<WirelessDevice> Read()
+        public IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds)
         {
+            // 고르지 않았으면 장치를 열지도 않는다
+            if (allowedIds?.Contains(DeviceId) == false)
+                return [];
+
             ConnectionType? found = null;
 
             foreach (string path in GetDevicePaths())
@@ -73,7 +80,7 @@ namespace PCInfo.Windows
                     lastOnlineTime = DateTime.UtcNow;
 
                     return [new WirelessDevice(
-                        DeviceName, connection, lastLevel, true, lastCharging)];
+                        DeviceId, DeviceName, connection, lastLevel, true, lastCharging)];
                 }
                 catch (Exception ex) when (
                     ex is IOException or UnauthorizedAccessException)
@@ -88,12 +95,12 @@ namespace PCInfo.Windows
 
             // 유선 장치가 있으면 값을 못 읽어도 연결된 상태이다
             if (type == ConnectionType.Wired)
-                return [new WirelessDevice(DeviceName, type, lastLevel, true)];
+                return [new WirelessDevice(DeviceId, DeviceName, type, lastLevel, true)];
 
             bool sleeping = DateTime.UtcNow - lastOnlineTime < SleepLimit;
 
             return [new WirelessDevice(
-                DeviceName, type, lastLevel, sleeping, IsSleeping: sleeping)];
+                DeviceId, DeviceName, type, lastLevel, sleeping, IsSleeping: sleeping)];
         }
 
         // 필요할 때만 배터리 잔량을 다시 읽는다

@@ -4,7 +4,8 @@ namespace PCInfo.Core
     public static class DeviceMerger
     {
         public static IReadOnlyList<WirelessDevice> Merge(
-            IEnumerable<WirelessDevice> found)
+            IEnumerable<WirelessDevice> found,
+            IReadOnlySet<string>? allowedIds = null)
         {
             List<WirelessDevice> devices = found.ToList();
 
@@ -25,16 +26,23 @@ namespace PCInfo.Core
                 if (index < 0)
                     continue;
 
-                WirelessDevice replaced = wired with { Name = devices[index].Name };
+                WirelessDevice replaced = wired with
+                {
+                    Id = devices[index].Id,
+                    Name = devices[index].Name
+                };
 
                 devices.RemoveAt(index);
                 devices.Remove(wired);
                 devices.Add(replaced);
             }
 
+            // 합친 뒤에 걸러야, 블루투스로 고른 기기를 케이블로 꽂아도 계속 보인다
             return devices
+                .Where(d => allowedIds?.Contains(d.Id) ?? true)
                 .OrderByDescending(d => d.IsConnected)
                 .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(d => d.Id, StringComparer.Ordinal)
                 .ToList();
         }
     }

@@ -1,8 +1,11 @@
 namespace PCInfo.Core
 {
-    // 무선 기기 한 대의 정보
+    // 무선 기기 한 대의 정보.
+    // Id는 이름이나 연결 상태가 바뀌어도 같은 값이며, 표시할 기기를 고를 때 쓴다.
+    // (블루투스 "bt:<주소>", USB "usb:<VID>:<PID>[:<장치 인스턴스>]")
     // (Level이 null이면 배터리 정보를 제공하지 않거나 아직 읽지 못한 기기)
     public sealed record WirelessDevice(
+        string Id,
         string Name,
         ConnectionType Connection,
         int? Level,

@@ -19,8 +19,11 @@ namespace PCInfo.Core.Metrics
         string Id { get; }
         TimeSpan DefaultInterval { get; }
 
-        // 기기가 없으면 빈 목록
-        IReadOnlyList<WirelessDevice> Read();
+        // 기기가 없으면 빈 목록.
+        // allowedIds는 표시하기로 고른 기기이며, null이면 모든 기기이다.
+        // 여기에 없는 기기와는 통신하면 안 된다. 통신하지 않고 알 수 있는 기기는
+        // 돌려줘도 되며, 중복을 합친 뒤에 걸러진다.
+        IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds);
     }
 
     // 공급자가 읽은 값을 모은다. 쓰지 않은 항목은 이전 값이 유지된다.

@@ -82,7 +82,7 @@ dotnet run --project PCInfo/PCInfo.App
 
 ```csharp
 record WirelessDevice(
-    string Name, ConnectionType Connection, int? Level,
+    string Id, string Name, ConnectionType Connection, int? Level,
     bool IsConnected, bool IsCharging, bool IsSleeping);
 ```
 
@@ -186,7 +186,20 @@ stateDiagram-v2
 
 이 방식으로는 잔량을 알 수 없어 "USB 전원"으로 표시한다. 유선 전용인 Xbox 360 컨트롤러(`028E`)는 제외한다.
 
-### 4.4 정렬
+### 4.4 기기 ID와 선택
+
+| 기기 | ID |
+|---|---|
+| 블루투스 | `bt:<블루투스 주소>` |
+| Hypace | `usb:3554:FB16`. 케이블로 꽂으면 PID가 바뀌지만 같은 마우스이므로 동글의 ID로 통일한다 |
+| 유선 Xbox | 블루투스 항목과 합쳐지면 그 ID, 아니면 `usb:045E:<PID>:<장치 인스턴스>` |
+
+`Scheduler.SetAllowedDevices`로 표시할 기기를 고른다. 고르는 화면은 아직 없어서 지금은 항상 모든 기기를 표시한다.
+
+- 고르지 않은 기기와는 통신하지 않는다. Hypace를 고르지 않으면 HID 장치를 열지도 않는다.
+- 통신 없이 알 수 있는 기기(블루투스, 유선 Xbox)는 공급자가 걸러내지 않고 `DeviceMerger`가 합친 뒤에 거른다. 먼저 거르면 블루투스로 고른 컨트롤러를 케이블로 꽂았을 때 사라지거나 다른 컨트롤러로 나타날 수 있다.
+
+### 4.5 정렬
 
 연결된 기기(절전 중 포함)를 먼저, 그 안에서는 이름순으로 놓는다.
 
@@ -251,8 +264,9 @@ stateDiagram-v2
 
 1. `PCInfo.Windows`에 `IDeviceProvider`를 구현한다. 기기가 없으면 빈 목록을 반환하고, 연결 해제로 생기는 예외는 안에서 처리한다.
 2. `Program.cs`의 기기 공급자 목록에 등록한다.
-3. 유선으로 꽂은 기기가 블루투스로도 잡힌다면 `BluetoothNamePrefix`를 지정한다.
-4. 새 연결 방식이면 `ConnectionType`과 `DeviceRow`의 표시 문구, 색상을 추가한다.
+3. 이름이나 연결 상태가 바뀌어도 같은 `Id`를 정하고, `Read`에 넘어온 허용 목록에 없으면 통신하지 않는다.
+4. 유선으로 꽂은 기기가 블루투스로도 잡힌다면 `BluetoothNamePrefix`를 지정한다.
+5. 새 연결 방식이면 `ConnectionType`과 `DeviceRow`의 표시 문구, 색상을 추가한다.
 
 **숫자 값(센서)**
 

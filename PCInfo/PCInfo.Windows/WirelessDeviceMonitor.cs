@@ -1,27 +1,10 @@
 using System.Text.RegularExpressions;
+using PCInfo.Core;
 
-namespace PCInfo
+namespace PCInfo.Windows
 {
-    // 무선 기기 한 대의 정보
-    // (Level이 null이면 배터리 정보를 제공하지 않거나 아직 읽지 못한 기기)
-    internal sealed record WirelessDevice(
-        string Name,
-        ConnectionType Connection,
-        int? Level,
-        bool IsConnected,
-        bool IsCharging = false,
-        bool IsSleeping = false);
-
-    // 기기가 PC와 연결되는 방식
-    internal enum ConnectionType
-    {
-        Wired,
-        Dongle,
-        Bluetooth
-    }
-
     // 연결 방식별로 읽은 결과를 하나의 목록으로 합친다.
-    internal static partial class WirelessDeviceMonitor
+    public static partial class WirelessDeviceMonitor
     {
         private const string XboxName = "Xbox Wireless Controller";
 
@@ -34,11 +17,18 @@ namespace PCInfo
 
         public static List<WirelessDevice> Read()
         {
-            List<WirelessDevice> devices = LofreeBatteryReader.Read();
-            devices.AddRange(BluetoothBatteryReader.Read());
+            return Combine(
+                LofreeBatteryReader.Read().Concat(BluetoothBatteryReader.Read()),
+                BluetoothBatteryReader.GetDeviceIds("USB"));
+        }
 
-            int wiredXboxCount = BluetoothBatteryReader.GetDeviceIds("USB")
-                .Count(id => WiredXboxRegex().IsMatch(id));
+        // 읽은 기기와 USB 장치 ID로 화면에 보여줄 목록을 만든다
+        internal static List<WirelessDevice> Combine(
+            IEnumerable<WirelessDevice> found, IEnumerable<string> usbIds)
+        {
+            List<WirelessDevice> devices = found.ToList();
+
+            int wiredXboxCount = usbIds.Count(id => WiredXboxRegex().IsMatch(id));
 
             for (int i = 0; i < wiredXboxCount; i++)
             {

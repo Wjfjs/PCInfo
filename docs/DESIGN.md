@@ -20,36 +20,63 @@ GPU 사용률, 온도, 기록 저장, 알림은 지원하지 않는다.
 
 ```mermaid
 flowchart TD
-    Form1["Form1<br/>화면 구성, 타이머, 시스템 정보"]
-    Ui["UiControls<br/>Theme, Card, MeterBar, DeviceRow"]
-    Monitor["WirelessDeviceMonitor<br/>기기 목록 합치기, 유선 Xbox 감지"]
-    Bt["BluetoothBatteryReader"]
-    Lofree["LofreeBatteryReader"]
+    subgraph App["PCInfo.App"]
+        Form1["Form1<br/>화면 구성, 타이머"]
+        Ui["UiControls"]
+    end
+    subgraph Windows["PCInfo.Windows"]
+        Monitor["WirelessDeviceMonitor<br/>기기 목록 합치기, 유선 Xbox 감지"]
+        Bt["BluetoothBatteryReader"]
+        Lofree["LofreeBatteryReader"]
+        Protocol["LofreeProtocol<br/>보고서 만들기와 해석"]
+        Usage["UsageReader"]
+        Sys["SystemInfoReader"]
+    end
     Wmi["WMI"]
     Perf["성능 카운터"]
     Cfg["cfgmgr32<br/>장치 목록과 속성"]
     Hid["HID 장치<br/>Hypace 동글 또는 케이블"]
 
     Form1 --> Ui
-    Form1 --> Wmi
-    Form1 --> Perf
     Form1 --> Monitor
+    Form1 --> Usage
+    Form1 --> Sys
     Monitor --> Bt
     Monitor --> Lofree
+    Lofree --> Protocol
+    Usage --> Perf
+    Sys --> Wmi
     Bt --> Cfg
     Lofree --> Cfg
     Lofree --> Hid
 ```
 
-| 파일 (`PCInfo/PCInfo/`) | 책임 |
-|---|---|
-| `Program.cs` | 진입점 |
-| `Form1.cs` | 화면 배치, 타이머, CPU·RAM·시스템·디스크 조회 |
-| `UiControls.cs` | 색상과 글꼴(`Theme`), 직접 그리는 컨트롤 |
-| `WirelessDeviceMonitor.cs` | 공통 모델 `WirelessDevice`, 조회 결과 합치기와 정렬 |
-| `BluetoothBatteryReader.cs` | 블루투스 기기의 이름, 연결 여부, 배터리 |
-| `LofreeBatteryReader.cs` | Lofree Hypace와의 HID 통신 |
-| `Form1.Designer.cs` | 템플릿이 만든 파일. 화면은 `Form1.cs`에서 코드로 만들며 `InitializeComponent`는 호출하지 않는다 |
+`PCInfo.Core`는 그림에서 뺐다. 나머지 프로젝트가 모두 참조하고, Core는 아무것도 참조하지 않는다.
+
+| 프로젝트 | 파일 | 책임 |
+|---|---|---|
+| `PCInfo.Core` | `WirelessDevice.cs`, `SystemInfo.cs` | 화면과 조회 코드가 함께 쓰는 모델 |
+| | `ByteFormat.cs` | 용량을 읽기 쉬운 단위로 변환 |
+| | `Logging/` | 크기와 개수를 제한하는 파일 로그 |
+| | `Settings/` | 설정 모델, JSON 변환, 이전 버전 변환. **아직 프로그램에서 쓰지 않는다** |
+| `PCInfo.Windows` | `UsageReader.cs` | CPU 사용률과 사용 가능한 RAM (성능 카운터) |
+| | `SystemInfoReader.cs` | PC 사양과 디스크 (WMI) |
+| | `WirelessDeviceMonitor.cs` | 무선 기기 조회 결과 합치기와 정렬 |
+| | `BluetoothBatteryReader.cs` | 블루투스 기기의 이름, 연결 여부, 배터리 |
+| | `LofreeBatteryReader.cs` | Lofree Hypace와의 HID 통신, 절전 판단 |
+| | `LofreeProtocol.cs` | Hypace 보고서를 만들고 해석. 장치와 통신하지 않는다 |
+| `PCInfo.App` | `Program.cs` | 진입점, 로그 시작, 처리되지 않은 오류 기록 |
+| | `Form1.cs` | 화면 배치, 타이머 |
+| | `UiControls.cs` | 색상과 글꼴(`Theme`), 직접 그리는 컨트롤 |
+| | `Form1.Designer.cs` | 템플릿이 만든 파일. `InitializeComponent`는 호출하지 않는다 |
+| `PCInfo.Tests` | | Core와 Windows의 단위 테스트 |
+
+공통 빌드 설정은 `PCInfo/Directory.Build.props`에 있으며, 경고를 오류로 처리한다. 앞으로의 구조는 [DESIGN-v2.md](DESIGN-v2.md)에 있다.
+
+```powershell
+dotnet test PCInfo/PCInfo.slnx
+dotnet run --project PCInfo/PCInfo.App
+```
 
 화면은 `WirelessDevice`만 알고, 기기를 어떤 방법으로 읽었는지는 모른다.
 
@@ -132,7 +159,7 @@ Windows가 장치 속성에 저장해 둔 값을 `cfgmgr32`로 읽는다. 기기
 - 체크섬은 전체 바이트 합의 하위 8비트가 `0x55`가 되게 하는 값이다. 응답의 체크섬은 검사하지 않는다.
 - 응답은 300ms까지 기다리고 최대 3번 시도한다. 다른 명령의 응답은 건너뛴다.
 
-> **안전 규칙:** 조회 명령인 3(연결 확인)과 4(배터리)만 보낸다. 같은 채널에 플래시 쓰기(7)와 설정 초기화(9) 명령도 있으므로, 명령을 추가할 때는 조회용인지 반드시 확인한다.
+> **안전 규칙:** 조회 명령인 3(연결 확인)과 4(배터리)만 보낸다. 같은 채널에 플래시 쓰기(7)와 설정 초기화(9) 명령도 있으므로, 명령을 추가할 때는 조회용인지 반드시 확인한다. `LofreeProtocol.BuildRequest`는 `LofreeCommand`에 없는 명령을 거부하며, 이 규칙은 테스트로 확인한다.
 
 **잔량 계산:** 공식 드라이버와 같은 전압 표로 환산한다. 전압이 0이면 기기가 보고한 잔량을 쓴다. 전압은 계속 흔들리므로 3% 이상 차이가 나거나, 충전 상태 또는 연결 방식이 바뀔 때만 표시값을 바꾼다.
 
@@ -176,9 +203,12 @@ stateDiagram-v2
 |---|---|
 | 성능 카운터 초기화 실패 | 메시지 상자를 띄우고 "측정 오류" 표시. 나머지 기능은 계속 동작 |
 | WMI 조회 실패 | 시스템 카드에 오류 표시 |
-| Hypace 조회 중 동글이 뽑힘 | 예외를 무시하고 다음 장치 확인. 다음 주기에 다시 조회 |
+| Hypace 조회 중 동글이 뽑힘 | 로그에 남기고 다음 장치 확인. 다음 주기에 다시 조회 |
 | 그 밖의 무선 기기 조회 실패 | 무선 기기 카드에 오류 표시. 다음 주기에 다시 조회 |
 | 블루투스 속성 하나를 읽지 못함 | 값이 없는 것으로 처리 |
+| 처리되지 않은 예외 | 로그에 남기고 기본 오류 창 표시 |
+
+위의 오류는 블루투스 속성 실패를 빼고 모두 `%LOCALAPPDATA%\PCInfo\logs\pcinfo.log`에 기록한다. 파일은 약 512KB마다 교체하고 최대 3개를 보관한다. 매초 조회가 계속 실패해도 같은 내용은 연달아 기록하지 않는다.
 
 ## 7. 주요 설계 결정
 
@@ -199,11 +229,11 @@ stateDiagram-v2
 - Xbox 컨트롤러가 여러 대면, 유선으로 꽂은 것과 다른 컨트롤러의 블루투스 항목이 유선으로 바뀔 수 있다.
 - 블루투스 잔량은 Windows가 저장한 값이라, 연결 직후에는 정확하지 않을 수 있다.
 - `DeviceRow`에 접근성 이름을 지정했지만, UI 자동화로 조회하면 이름이 비어 있다. 화면 읽기 프로그램에서 읽히지 않을 수 있다.
-- 자동 테스트가 없다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
+- 자동 테스트는 Hypace 보고서 해석, 기기 목록 합치기, 설정 변환, 로그, 용량 표시만 다룬다. 화면과 실제 장치 통신은 직접 실행해 확인해야 한다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
 
 ## 9. 새 기기 추가하기
 
-1. `<제조사>BatteryReader.cs`에 `List<WirelessDevice>`를 반환하는 정적 `Read()`를 만든다. 기기가 없으면 빈 목록을 반환하고, 연결 해제로 생기는 예외는 안에서 처리한다.
+1. `PCInfo.Windows`의 `<제조사>BatteryReader.cs`에 `List<WirelessDevice>`를 반환하는 정적 `Read()`를 만든다. 기기가 없으면 빈 목록을 반환하고, 연결 해제로 생기는 예외는 안에서 처리한다.
 2. `WirelessDeviceMonitor.Read()`에서 결과를 합친다.
 3. 같은 기기가 블루투스로도 잡힌다면 중복 처리를 추가한다.
 4. 새 연결 방식이면 `ConnectionType`과 `DeviceRow`의 표시 문구, 색상을 추가한다.

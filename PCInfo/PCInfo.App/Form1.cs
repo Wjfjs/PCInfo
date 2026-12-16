@@ -1,7 +1,8 @@
-using System.Diagnostics;
-using System.Management;
+using PCInfo.Core;
+using PCInfo.Core.Logging;
+using PCInfo.Windows;
 
-namespace PCInfo
+namespace PCInfo.App
 {
     public partial class Form1 : Form
     {
@@ -23,8 +24,7 @@ namespace PCInfo
         private readonly Button refreshButton;
 
         // 성능 측정 객체
-        private PerformanceCounter? cpuCounter;
-        private PerformanceCounter? availableMemoryCounter;
+        private UsageReader? usageReader;
 
         // 자동 갱신 타이머
         private readonly System.Windows.Forms.Timer updateTimer;
@@ -38,12 +38,6 @@ namespace PCInfo
 
         // 전체 RAM 용량
         private ulong totalRamBytes;
-
-        private sealed record DiskInfo(string Drive, ulong Size, ulong Free);
-
-        private sealed record SystemInfo(
-            string Cpu, ulong RamBytes, string[] Gpus,
-            string OsName, string OsVersion, List<DiskInfo> Disks);
 
         public Form1()
         {
@@ -133,8 +127,7 @@ namespace PCInfo
                 updateTimer.Dispose();
                 batteryTimer.Dispose();
 
-                cpuCounter?.Dispose();
-                availableMemoryCounter?.Dispose();
+                usageReader?.Dispose();
             };
         }
 
@@ -222,24 +215,12 @@ namespace PCInfo
         {
             try
             {
-                // 전체 CPU 사용률
-                cpuCounter = new PerformanceCounter(
-                    "Processor",
-                    "% Processor Time",
-                    "_Total"
-                );
-
-                // 사용 가능한 메모리
-                availableMemoryCounter = new PerformanceCounter(
-                    "Memory",
-                    "Available MBytes"
-                );
-
-                // 첫 번째 측정값은 기준값이므로 버림
-                cpuCounter.NextValue();
+                usageReader = new UsageReader();
             }
             catch (Exception ex)
             {
+                Log.Error("성능 카운터를 초기화하지 못했습니다.", ex);
+
                 cpuUsageLabel.Text = "측정 오류";
                 ramUsageLabel.Text = "측정 오류";
 
@@ -254,26 +235,24 @@ namespace PCInfo
         // CPU 및 RAM 사용률 갱신
         private void UpdateUsage()
         {
+            if (usageReader == null)
+                return;
+
             try
             {
                 // CPU 사용률
-                if (cpuCounter != null)
-                {
-                    float cpuUsage =
-                        Math.Clamp(cpuCounter.NextValue(), 0, 100);
+                double cpuUsage = usageReader.ReadCpuPercent();
 
-                    cpuUsageLabel.Text = $"{cpuUsage:F1}%";
-                    cpuBar.SetPercent(cpuUsage);
-                }
+                cpuUsageLabel.Text = $"{cpuUsage:F1}%";
+                cpuBar.SetPercent(cpuUsage);
 
                 // RAM 사용률
-                if (availableMemoryCounter != null &&
-                    totalRamBytes > 0)
+                if (totalRamBytes > 0)
                 {
                     double totalMB = totalRamBytes / 1024.0 / 1024.0;
 
                     double usedMB =
-                        totalMB - availableMemoryCounter.NextValue();
+                        totalMB - usageReader.ReadAvailableMemoryMB();
 
                     double ramUsage =
                         Math.Clamp(usedMB / totalMB * 100, 0, 100);
@@ -286,6 +265,8 @@ namespace PCInfo
             }
             catch (Exception ex)
             {
+                Log.Error("사용률을 조회하지 못했습니다.", ex);
+
                 cpuUsageLabel.Text = "측정 오류";
                 cpuNameLabel.Text = ex.Message;
             }
@@ -318,6 +299,8 @@ namespace PCInfo
             }
             catch (Exception ex)
             {
+                Log.Error("무선 기기를 조회하지 못했습니다.", ex);
+
                 if (IsDisposed)
                     return;
 
@@ -336,7 +319,7 @@ namespace PCInfo
         {
             try
             {
-                SystemInfo info = await Task.Run(ReadSystemInfo);
+                SystemInfo info = await Task.Run(SystemInfoReader.Read);
 
                 if (IsDisposed)
                     return;
@@ -349,7 +332,7 @@ namespace PCInfo
 
                 var system = new List<Control>();
 
-                AddInfo(system, "GPU", info.Gpus.Length > 0
+                AddInfo(system, "GPU", info.Gpus.Count > 0
                     ? info.Gpus
                     : ["정보 없음"]);
                 AddInfo(system, "운영체제",
@@ -363,6 +346,8 @@ namespace PCInfo
             }
             catch (Exception ex)
             {
+                Log.Error("PC 정보를 조회하지 못했습니다.", ex);
+
                 if (IsDisposed)
                     return;
 
@@ -372,7 +357,8 @@ namespace PCInfo
             }
         }
 
-        private void AddInfo(List<Control> items, string caption, string[] values)
+        private void AddInfo(
+            List<Control> items, string caption, IReadOnlyList<string> values)
         {
             items.Add(CreateItemLabel(caption, Theme.Small, 22, Theme.SubText));
 
@@ -389,7 +375,7 @@ namespace PCInfo
                 : 0;
 
             yield return CreateItemLabel(
-                $"{disk.Drive}  {FormatBytes(disk.Free)} 남음 / 전체 {FormatBytes(disk.Size)}",
+                $"{disk.Drive}  {ByteFormat.Format(disk.Free)} 남음 / 전체 {ByteFormat.Format(disk.Size)}",
                 Theme.Body, 24);
 
             var bar = new MeterBar
@@ -400,89 +386,6 @@ namespace PCInfo
             bar.SetPercent(used);
 
             yield return bar;
-        }
-
-        private static SystemInfo ReadSystemInfo()
-        {
-            ulong.TryParse(
-                GetWmiValue("Win32_ComputerSystem", "TotalPhysicalMemory"),
-                out ulong ramBytes);
-
-            var disks = new List<DiskInfo>();
-
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT DeviceID, Size, FreeSpace " +
-                "FROM Win32_LogicalDisk WHERE DriveType=3");
-            using var results = searcher.Get();
-
-            foreach (ManagementObject disk in results)
-            {
-                using (disk)
-                {
-                    disks.Add(new DiskInfo(
-                        Convert.ToString(disk["DeviceID"]) ?? "",
-                        Convert.ToUInt64(disk["Size"]),
-                        Convert.ToUInt64(disk["FreeSpace"])));
-                }
-            }
-
-            return new SystemInfo(
-                GetWmiValue("Win32_Processor", "Name"),
-                ramBytes,
-                GetWmiValues("Win32_VideoController", "Name"),
-                GetWmiValue("Win32_OperatingSystem", "Caption"),
-                GetWmiValue("Win32_OperatingSystem", "Version"),
-                disks);
-        }
-
-        // WMI 단일 값 조회
-        private static string GetWmiValue(
-            string className, string propertyName) =>
-            GetWmiValues(className, propertyName)
-                .FirstOrDefault("정보 없음");
-
-        // WMI 여러 값 조회
-        private static string[] GetWmiValues(
-            string className, string propertyName)
-        {
-            var values = new List<string>();
-
-            using var searcher =
-                new ManagementObjectSearcher(
-                    $"SELECT {propertyName} FROM {className}");
-
-            using var results = searcher.Get();
-
-            foreach (ManagementObject item in results)
-            {
-                using (item)
-                {
-                    string value = Convert.ToString(
-                        item[propertyName]) ?? "";
-
-                    if (!string.IsNullOrWhiteSpace(value))
-                        values.Add(value.Trim());
-                }
-            }
-
-            return values.ToArray();
-        }
-
-        // 바이트를 읽기 쉬운 단위로 변환
-        private static string FormatBytes(ulong bytes)
-        {
-            string[] units = { "B", "KB", "MB", "GB", "TB" };
-
-            double size = bytes;
-            int index = 0;
-
-            while (size >= 1024 && index < units.Length - 1)
-            {
-                size /= 1024;
-                index++;
-            }
-
-            return $"{size:N1} {units[index]}";
         }
     }
 }

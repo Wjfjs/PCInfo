@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- 모든 프로젝트에 공통으로 적용되는 설정 -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Product>PCInfo</Product>
+  </PropertyGroup>
+
+</Project>

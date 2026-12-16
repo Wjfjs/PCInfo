@@ -1,8 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using PCInfo.Core;
 
-namespace PCInfo
+namespace PCInfo.Windows
 {
     // Windows가 장치 속성에 저장해 둔 블루투스 기기의 배터리 잔량을 읽는다.
     // (설정 > 장치 화면에 표시되는 값과 같은 속성)

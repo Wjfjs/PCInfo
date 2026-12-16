@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
+using PCInfo.Core;
 
-namespace PCInfo
+namespace PCInfo.App
 {
     // 화면 전체에서 쓰는 색상과 글꼴
     internal static class Theme

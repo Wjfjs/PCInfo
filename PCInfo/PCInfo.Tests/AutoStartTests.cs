@@ -55,6 +55,21 @@ namespace PCInfo.Tests
         }
 
         [Fact]
+        public void Unregister_OnlyRemovesOwnEntry()
+        {
+            AutoStart installed = Create(@"C:\app\PCInfo.exe");
+            installed.Unregister();
+
+            Create(@"C:\other\PCInfo.exe").SetEnabled(true);
+            installed.Unregister();
+            Assert.Contains(@"C:\other\PCInfo.exe", Command);
+
+            Create(@"c:\APP\PCInfo.exe").SetEnabled(true);
+            installed.Unregister();
+            Assert.Null(Command);
+        }
+
+        [Fact]
         public void RepairPath_OnlyWhenRegisteredProgramIsGone()
         {
             AutoStart current = Create(@"C:\new\PCInfo.exe");

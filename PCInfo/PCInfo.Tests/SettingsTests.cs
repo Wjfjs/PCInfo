@@ -53,7 +53,8 @@ namespace PCInfo.Tests
                     {
                         Overlays = [overlay],
                         KnownDevices = [new KnownDevice("bt:1", "마우스", "내 마우스")],
-                        TrayNoticeShown = true
+                        TrayNoticeShown = true,
+                        CheckUpdates = true
                     }));
 
             Assert.Equal(SettingsLoadStatus.Ok, result.Status);
@@ -62,6 +63,7 @@ namespace PCInfo.Tests
                 new KnownDevice("bt:1", "마우스", "내 마우스"),
                 Assert.Single(result.Settings.KnownDevices));
             Assert.True(result.Settings.TrayNoticeShown);
+            Assert.True(result.Settings.CheckUpdates);
         }
 
         [Fact]

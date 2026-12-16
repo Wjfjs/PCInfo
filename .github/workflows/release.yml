@@ -1,0 +1,47 @@
+# v1.2.0 같은 태그를 올리면 설치 파일을 만들어 GitHub Release 초안에 올린다.
+# 초안은 앱에서 보이지 않는다. 설치 파일을 확인한 뒤 직접 게시하면 업데이트가 나간다.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - run: dotnet test PCInfo/PCInfo.slnx -c Release
+
+      - run: dotnet tool restore
+
+      # 이전 버전이 있으면 바뀐 부분만 담은 작은 업데이트 파일도 만든다
+      - run: dotnet vpk download github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --outputDir artifacts/release
+        env:
+          VPK_TOKEN: ${{ github.token }}
+
+      - run: ./tools/pack.ps1
+        shell: powershell
+
+      - run: >
+          dotnet vpk upload github
+          --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          --outputDir artifacts/release
+          --releaseName "PCInfo $env:GITHUB_REF_NAME"
+          --tag $env:GITHUB_REF_NAME
+        env:
+          VPK_TOKEN: ${{ github.token }}

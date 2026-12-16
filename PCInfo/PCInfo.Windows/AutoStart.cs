@@ -1,3 +1,4 @@
+using System.Security;
 using Microsoft.Win32;
 
 namespace PCInfo.Windows
@@ -60,6 +61,10 @@ namespace PCInfo.Windows
                 key.DeleteValue(ValueName, throwOnMissingValue: false);
         }
 
+        // 등록을 읽거나 바꿀 때 정책이나 권한 때문에 생길 수 있는 오류
+        public static bool IsRegistryError(Exception ex) =>
+            ex is UnauthorizedAccessException or SecurityException or IOException;
+
         // 등록된 프로그램이 옮겨져 사라졌으면 지금 경로로 고친다.
         // 다른 곳에 설치된 것이 남아 있으면 건드리지 않는다.
         public void RepairPath()
@@ -68,6 +73,16 @@ namespace PCInfo.Windows
                 GetExecutable(command) is { } registered &&
                 !File.Exists(registered))
                 SetEnabled(true);
+        }
+
+        // 프로그램을 제거할 때 등록도 지운다.
+        // 다른 곳에 있는 PCInfo가 등록한 것은 건드리지 않는다.
+        public void Unregister()
+        {
+            if (GetCommand() is { } command &&
+                string.Equals(GetExecutable(command), executablePath,
+                    StringComparison.OrdinalIgnoreCase))
+                SetEnabled(false);
         }
 
         private string? GetCommand()

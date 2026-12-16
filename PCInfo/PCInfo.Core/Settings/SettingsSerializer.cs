@@ -135,7 +135,8 @@ namespace PCInfo.Core.Settings
                 ["editHotkey"] = settings.EditHotkey,
                 ["overlays"] = overlays,
                 ["knownDevices"] = knownDevices,
-                ["trayNoticeShown"] = settings.TrayNoticeShown
+                ["trayNoticeShown"] = settings.TrayNoticeShown,
+                ["checkUpdates"] = settings.CheckUpdates
             }.ToJsonString(WriteOptions);
         }
 
@@ -162,7 +163,8 @@ namespace PCInfo.Core.Settings
                     .OfType<KnownDevice>()
                     .DistinctBy(d => d.Id)
                     .ToList(),
-                TrayNoticeShown = ReadBool(root, "trayNoticeShown", false)
+                TrayNoticeShown = ReadBool(root, "trayNoticeShown", false),
+                CheckUpdates = ReadBool(root, "checkUpdates", false)
             };
         }
 

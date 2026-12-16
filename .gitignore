@@ -18,3 +18,6 @@ Release/
 
 # NuGet
 packages/
+
+# 설치 파일 (tools/pack.ps1)
+/artifacts/

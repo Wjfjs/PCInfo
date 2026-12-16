@@ -7,7 +7,22 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>PCInfo</AssemblyName>
     <ApplicationIcon>PCInfo.ico</ApplicationIcon>
+
+    <!-- 설치 파일에는 한국어와 영어 메시지만 넣어 크기를 줄인다 -->
+    <SatelliteResourceLanguages>ko;en</SatelliteResourceLanguages>
+
+    <!-- 업데이트를 찾을 곳. 시험할 때만 로컬 폴더로 바꾼다 (tools/pack.ps1) -->
+    <UpdateSource Condition="'$(UpdateSource)' == ''">https://github.com/Wjfjs/PCInfo</UpdateSource>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="UpdateSource" Value="$(UpdateSource)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- .config/dotnet-tools.json의 vpk와 같은 버전을 쓴다 -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PCInfo.Core\PCInfo.Core.csproj" />

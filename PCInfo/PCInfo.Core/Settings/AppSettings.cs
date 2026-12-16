@@ -22,6 +22,9 @@ namespace PCInfo.Core.Settings
         // 창을 닫아도 트레이에서 계속 실행된다는 안내를 보여줬는지
         public bool TrayNoticeShown { get; init; }
 
+        // 하루에 한 번 새 버전을 확인한다. 인터넷에 접속하므로 기본은 끔
+        public bool CheckUpdates { get; init; }
+
         // 첫 번째 오버레이. 주 창의 무선 기기 선택도 이 설정을 따른다
         public OverlaySettings MainOverlay => Overlays[0];
 

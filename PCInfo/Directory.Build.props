@@ -6,6 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Product>PCInfo</Product>
+    <Authors>Wjfjs</Authors>
+
+    <!-- 버전은 git 태그(v1.2.0)에서 정해진다. 태그가 없는 커밋은 1.2.1-alpha.0.N이 된다 -->
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="all" />
+  </ItemGroup>
 
 </Project>

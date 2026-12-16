@@ -1,12 +1,13 @@
 using Microsoft.Win32;
 using PCInfo.Core;
 using PCInfo.Core.Metrics;
+using PCInfo.Core.Overlay;
 using PCInfo.Core.Settings;
 using PCInfo.Windows;
 
 namespace PCInfo.App
 {
-    // 트레이 아이콘과 창의 수명을 관리하고,
+    // 트레이 아이콘, 오버레이, 창의 수명을 관리하고,
     // 지금 보이는 것에 맞춰 조회할 항목을 Scheduler에 알린다.
     internal sealed class TrayContext : ApplicationContext
     {
@@ -19,6 +20,10 @@ namespace PCInfo.App
 
         private readonly NotifyIcon trayIcon;
         private readonly ContextMenuStrip menu = new();
+        private readonly OverlayManager overlays;
+
+        // 로그인 직후에는 다른 프로그램도 한꺼번에 시작하므로 조회를 조금 미룬다
+        private readonly System.Windows.Forms.Timer startTimer = new() { Interval = 10_000 };
 
         // 열려 있을 때만 존재한다
         private Form1? mainWindow;
@@ -34,7 +39,7 @@ namespace PCInfo.App
         public TrayContext(
             MetricStore store, Scheduler scheduler, SettingsStore settings,
             AutoStart autoStart, IReadOnlyList<string> drives,
-            SingleInstance instance, bool showWindow)
+            SingleInstance instance, bool autoStarted)
         {
             this.store = store;
             this.scheduler = scheduler;
@@ -50,6 +55,21 @@ namespace PCInfo.App
             open.Font = new Font(open.Font, FontStyle.Bold);
             menu.Items.Add("설정", null, (s, e) => ShowSettings());
             menu.Items.Add(new ToolStripSeparator());
+
+            var showOverlays = new ToolStripMenuItem("오버레이 표시");
+            showOverlays.Click += (s, e) => settings.Update(
+                current => current with { ShowOverlays = !current.ShowOverlays });
+            var editOverlays = new ToolStripMenuItem("오버레이 위치와 크기 편집");
+            editOverlays.Click += (s, e) => overlays!.IsEditing = !overlays.IsEditing;
+            menu.Items.Add(showOverlays);
+            menu.Items.Add(editOverlays);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Opening += (s, e) =>
+            {
+                showOverlays.Checked = settings.Current.ShowOverlays;
+                editOverlays.Checked = overlays!.IsEditing;
+            };
+
             menu.Items.Add("종료", null, (s, e) => ExitThread());
 
             trayIcon = new NotifyIcon
@@ -61,6 +81,9 @@ namespace PCInfo.App
             };
             trayIcon.DoubleClick += (s, e) => ShowMainWindow();
 
+            overlays = new OverlayManager(
+                store, settings, scheduler.Metrics, ui, ShowSettings);
+
             store.Changed += RecordDevices;
             settings.Changed += UpdateDisplayed;
             SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -68,10 +91,20 @@ namespace PCInfo.App
             SystemEvents.SessionEnding += OnSessionEnding;
 
             instance.Listen(ui, ShowMainWindow, ExitThread);
-            scheduler.Start();
+            UpdateDisplayed();
 
-            if (showWindow)
+            startTimer.Tick += (s, e) => StartSampling();
+
+            if (autoStarted)
+                startTimer.Start();
+            else
                 ShowMainWindow();
+        }
+
+        private void StartSampling()
+        {
+            startTimer.Stop();
+            scheduler.Start();
         }
 
         protected override void ExitThreadCore()
@@ -85,6 +118,8 @@ namespace PCInfo.App
 
             settingsWindow?.Dispose();
             mainWindow?.Dispose();
+            overlays.Dispose();
+            startTimer.Dispose();
 
             // 숨기지 않고 끝내면 마우스를 올릴 때까지 아이콘이 남는다
             trayIcon.Visible = false;
@@ -106,6 +141,7 @@ namespace PCInfo.App
 
             BringUp(mainWindow);
             UpdateDisplayed();
+            StartSampling();
         }
 
         private void OnMainWindowClosed(object? sender, FormClosedEventArgs e)
@@ -130,7 +166,8 @@ namespace PCInfo.App
         {
             if (settingsWindow == null)
             {
-                settingsWindow = new SettingsForm(store, settings, autoStart);
+                settingsWindow = new SettingsForm(
+                    store, settings, autoStart, scheduler.Metrics, overlays);
                 settingsWindow.FormClosed += (s, e) =>
                 {
                     settingsWindow = null;
@@ -140,6 +177,7 @@ namespace PCInfo.App
 
             BringUp(settingsWindow);
             UpdateDisplayed();
+            StartSampling();
         }
 
         private static void BringUp(Form window)
@@ -152,24 +190,35 @@ namespace PCInfo.App
             window.Activate();
         }
 
-        // 보이는 창에 필요한 것만 조회한다. 창이 없으면 조회하지 않는다.
+        // 보이는 것에 필요한 항목만 조회한다. 보이는 것이 없으면 조회하지 않는다.
         private void UpdateDisplayed()
         {
             bool settingsOpen = settingsWindow != null;
+            bool mainVisible = mainWindow != null &&
+                mainWindow.WindowState != FormWindowState.Minimized;
+            List<OverlaySettings> visible = settings.Current.VisibleOverlays.ToList();
+            bool anyVisible = mainVisible || settingsOpen || visible.Any(o => o.Metrics.Count > 0);
 
-            // 최소화하면 값을 지우지 않고 조회만 멈춘다
-            bool mainHidden = mainWindow == null ||
-                mainWindow.WindowState == FormWindowState.Minimized;
+            // 최소화한 주 창만 있으면 값을 지우지 않고 조회만 멈춘다
+            bool includeMain = mainVisible || (mainWindow != null && !anyVisible);
+
+            List<DeviceSelection> selections = visible
+                .Where(o => o.Metrics.Contains(OverlayContent.Devices))
+                .Select(o => o.Devices).ToList();
+
+            if (includeMain)
+                selections.Add(settings.Current.MainOverlay.Devices);
 
             // 설정 창에서는 아직 고르지 않은 기기도 보여야 한다
-            scheduler.SetAllowedDevices(settingsOpen
-                ? null
-                : settings.Current.MainOverlay.Devices.AllowedIds);
+            scheduler.SetAllowedDevices(
+                settingsOpen || selections.Any(s => !s.OnlySelected)
+                    ? null
+                    : selections.SelectMany(s => s.Selected));
             scheduler.SetDisplayed(
-                mainWindow == null ? [] : Form1.GetMetrics(drives),
-                showDevices: mainWindow != null || settingsOpen);
-            scheduler.SetPaused(
-                isSessionLocked || isSuspended || (mainHidden && !settingsOpen));
+                visible.SelectMany(o => o.Metrics)
+                    .Concat(includeMain ? Form1.GetMetrics(drives) : []),
+                showDevices: settingsOpen || selections.Count > 0);
+            scheduler.SetPaused(isSessionLocked || isSuspended || !anyVisible);
         }
 
         // 조회 스레드에서 호출된다

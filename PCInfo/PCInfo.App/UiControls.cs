@@ -54,9 +54,9 @@ namespace PCInfo.App
 
         // 막대 그래프. 값이 0보다 크면 최소한 점으로라도 보이게 한다
         public static void DrawMeter(
-            Graphics g, RectangleF r, double percent, Color color)
+            Graphics g, RectangleF r, double percent, Color color, Color? track = null)
         {
-            FillRounded(g, Track, r, r.Height / 2);
+            FillRounded(g, track ?? Track, r, r.Height / 2);
 
             if (percent > 0)
             {

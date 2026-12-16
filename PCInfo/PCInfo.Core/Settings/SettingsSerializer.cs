@@ -131,6 +131,8 @@ namespace PCInfo.Core.Settings
             return new JsonObject
             {
                 [VersionKey] = AppSettings.CurrentSchemaVersion,
+                ["showOverlays"] = settings.ShowOverlays,
+                ["editHotkey"] = settings.EditHotkey,
                 ["overlays"] = overlays,
                 ["knownDevices"] = knownDevices,
                 ["trayNoticeShown"] = settings.TrayNoticeShown
@@ -146,9 +148,15 @@ namespace PCInfo.Core.Settings
 
         private static AppSettings ReadSettings(JsonObject root)
         {
+            var defaults = new AppSettings();
+            List<OverlaySettings> overlays = ReadObjects(root, "overlays")
+                .Select(ReadOverlay).DistinctBy(o => o.Id).ToList();
+
             return new AppSettings
             {
-                Overlays = ReadObjects(root, "overlays").Select(ReadOverlay).ToList(),
+                Overlays = overlays.Count > 0 ? overlays : defaults.Overlays,
+                ShowOverlays = ReadBool(root, "showOverlays", defaults.ShowOverlays),
+                EditHotkey = ReadBool(root, "editHotkey", defaults.EditHotkey),
                 KnownDevices = ReadObjects(root, "knownDevices")
                     .Select(ReadKnownDevice)
                     .OfType<KnownDevice>()
@@ -198,7 +206,8 @@ namespace PCInfo.Core.Settings
                     json, "opacity", defaults.Opacity,
                     OverlaySettings.MinOpacity, OverlaySettings.MaxOpacity),
                 ClickThrough = ReadBool(json, "clickThrough", defaults.ClickThrough),
-                Metrics = ReadStrings(json, "metrics"),
+                Metrics = json["metrics"] is JsonArray
+                    ? ReadStrings(json, "metrics") : defaults.Metrics,
                 Devices = ReadDevices(json["devices"] as JsonObject)
             };
         }

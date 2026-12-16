@@ -1,4 +1,4 @@
-﻿namespace PCInfo
+﻿namespace PCInfo.App
 {
     partial class Form1
     {

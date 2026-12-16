@@ -1,3 +1,6 @@
 <Solution>
-  <Project Path="PCInfo/PCInfo.csproj" />
+  <Project Path="PCInfo.App/PCInfo.App.csproj" />
+  <Project Path="PCInfo.Core/PCInfo.Core.csproj" />
+  <Project Path="PCInfo.Windows/PCInfo.Windows.csproj" />
+  <Project Path="PCInfo.Tests/PCInfo.Tests.csproj" />
 </Solution>

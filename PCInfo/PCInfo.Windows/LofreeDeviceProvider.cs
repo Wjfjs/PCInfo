@@ -1,33 +1,27 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using PCInfo.Core;
+using PCInfo.Core.Logging;
+using PCInfo.Core.Metrics;
 
-namespace PCInfo
+namespace PCInfo.Windows
 {
     // Lofree Hypace 마우스의 배터리를 2.4GHz 동글(또는 유선 연결)에서 읽는다.
-    // 명령 형식은 공식 웹 드라이버(www.lofree.tech)와 같으며,
-    // 설정을 바꾸지 않는 조회 명령만 사용한다.
-    internal static class LofreeBatteryReader
+    // 보고서의 형식은 LofreeProtocol이 맡는다.
+    public sealed class LofreeDeviceProvider : IDeviceProvider
     {
+        public string Id => "device.lofree";
+        public TimeSpan DefaultInterval => TimeSpan.FromSeconds(1);
+
         private const string DeviceName = "Lofree Hypace";
+
+        // 케이블을 꽂으면 PID가 바뀌지만 같은 마우스이므로 동글의 ID로 통일한다
+        internal const string DeviceId = "usb:3554:FB16";
 
         // 케이블을 꽂으면 마우스가 동글과 다른 PID로 나타나므로
         // PID로 유선과 무선을 구분한다. 둘 다 있으면 유선이 우선이다.
         private const string WiredId = "VID_3554&PID_FB14";
         private const string DongleId = "VID_3554&PID_FB16";
-
-        private const byte ReportId = 8;
-        private const int ReportLength = 17;
-
-        // 조회 명령
-        private const byte CommandDeviceOnline = 3;
-        private const byte CommandBatteryLevel = 4;
-
-        // 전압(mV)별 잔량 표. 한 칸이 5%이다. (공식 웹 드라이버와 같은 값)
-        private static readonly int[] VoltageTable =
-        {
-            3050, 3420, 3480, 3540, 3600, 3660, 3720, 3760, 3800, 3840, 3880,
-            3920, 3940, 3960, 3980, 4000, 4020, 4040, 4060, 4080, 4110
-        };
 
         // 배터리 값은 천천히 변하므로 연결 확인보다 드물게 읽는다
         private static readonly TimeSpan LevelInterval = TimeSpan.FromSeconds(30);
@@ -36,15 +30,19 @@ namespace PCInfo
         // 전원 꺼짐을 구분할 수 없다. 마지막 응답 후 이 시간까지는 절전으로 본다.
         private static readonly TimeSpan SleepLimit = TimeSpan.FromMinutes(30);
 
-        // 마지막으로 읽은 상태. Read는 한 번에 하나씩만 호출된다.
-        private static int? lastLevel;
-        private static bool lastCharging;
-        private static ConnectionType lastConnection;
-        private static DateTime lastLevelTime = DateTime.MinValue;
-        private static DateTime lastOnlineTime = DateTime.MinValue;
+        // 마지막으로 읽은 상태
+        private int? lastLevel;
+        private bool lastCharging;
+        private ConnectionType lastConnection;
+        private DateTime lastLevelTime = DateTime.MinValue;
+        private DateTime lastOnlineTime = DateTime.MinValue;
 
-        public static List<WirelessDevice> Read()
+        public IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds)
         {
+            // 고르지 않았으면 장치를 열지도 않는다
+            if (allowedIds?.Contains(DeviceId) == false)
+                return [];
+
             ConnectionType? found = null;
 
             foreach (string path in GetDevicePaths())
@@ -70,8 +68,8 @@ namespace PCInfo
 
                     // 동글은 마우스가 꺼져 있어도 보이므로 연결 여부를 확인
                     if (!wired &&
-                        (Query(stream, CommandDeviceOnline) is not { } online ||
-                         online[6] != 1))
+                        (Query(stream, LofreeCommand.DeviceOnline) is not { } online ||
+                         !LofreeProtocol.ParseOnline(online)))
                         continue;
 
                     ConnectionType connection = wired
@@ -82,12 +80,13 @@ namespace PCInfo
                     lastOnlineTime = DateTime.UtcNow;
 
                     return [new WirelessDevice(
-                        DeviceName, connection, lastLevel, true, lastCharging)];
+                        DeviceId, DeviceName, connection, lastLevel, true, lastCharging)];
                 }
                 catch (Exception ex) when (
                     ex is IOException or UnauthorizedAccessException)
                 {
                     // 조회 도중 동글이 뽑힌 경우 등: 다음 장치를 확인
+                    Log.Warn("Lofree 기기를 조회하지 못했습니다.", ex);
                 }
             }
 
@@ -96,16 +95,16 @@ namespace PCInfo
 
             // 유선 장치가 있으면 값을 못 읽어도 연결된 상태이다
             if (type == ConnectionType.Wired)
-                return [new WirelessDevice(DeviceName, type, lastLevel, true)];
+                return [new WirelessDevice(DeviceId, DeviceName, type, lastLevel, true)];
 
             bool sleeping = DateTime.UtcNow - lastOnlineTime < SleepLimit;
 
             return [new WirelessDevice(
-                DeviceName, type, lastLevel, sleeping, IsSleeping: sleeping)];
+                DeviceId, DeviceName, type, lastLevel, sleeping, IsSleeping: sleeping)];
         }
 
         // 필요할 때만 배터리 잔량을 다시 읽는다
-        private static void UpdateLevel(
+        private void UpdateLevel(
             FileStream stream, ConnectionType connection)
         {
             bool sameConnection = connection == lastConnection;
@@ -114,15 +113,10 @@ namespace PCInfo
                 DateTime.UtcNow - lastLevelTime < LevelInterval)
                 return;
 
-            if (Query(stream, CommandBatteryLevel) is not { } battery)
+            if (Query(stream, LofreeCommand.BatteryLevel) is not { } response)
                 return;
 
-            bool charging = battery[7] == 1;
-            int voltage = (battery[8] << 8) | battery[9];
-
-            int level = voltage > 0
-                ? VoltageToLevel(voltage, charging)
-                : Math.Min((int)battery[6], 100);
+            (int level, bool charging) = LofreeProtocol.ParseBattery(response);
 
             // 전압은 계속 조금씩 흔들리므로 작은 차이는 무시한다
             if (lastLevel is not { } previous ||
@@ -136,12 +130,10 @@ namespace PCInfo
         }
 
         // 조회 명령을 보내고 응답을 받는다. 응답이 없거나 실패하면 null
-        internal static byte[]? Query(FileStream stream, byte command)
+        private static byte[]? Query(
+            FileStream stream, LofreeCommand command)
         {
-            var request = new byte[ReportLength];
-            request[0] = ReportId;
-            request[1] = command;
-            request[^1] = Checksum(request);
+            byte[] request = LofreeProtocol.BuildRequest(command);
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
@@ -154,19 +146,17 @@ namespace PCInfo
 
                     while (true)
                     {
-                        var response = new byte[ReportLength];
+                        var response = new byte[LofreeProtocol.ReportLength];
 
                         int read = stream.ReadAsync(response, timeout.Token)
                             .AsTask().GetAwaiter().GetResult();
 
                         // 다른 명령의 응답이나 상태 변경 알림은 건너뛴다
-                        if (read != ReportLength ||
-                            response[0] != ReportId ||
-                            response[1] != command)
+                        if (!LofreeProtocol.IsResponseTo(
+                                response.AsSpan(0, read), command))
                             continue;
 
-                        // 0이 아니면 실패 응답
-                        if (response[2] == 0)
+                        if (LofreeProtocol.IsSuccess(response))
                             return response;
 
                         break;
@@ -181,31 +171,8 @@ namespace PCInfo
             return null;
         }
 
-        // 보고서 ID를 포함한 전체 바이트의 합이 0x55가 되도록 하는 값
-        private static byte Checksum(byte[] report) =>
-            (byte)(0x55 - report.Take(ReportLength - 1).Sum(b => b));
-
-        private static int VoltageToLevel(int voltage, bool charging)
-        {
-            if (voltage >= VoltageTable[^1])
-                return charging ? 99 : 100;
-
-            int upper = Array.FindIndex(VoltageTable, v => voltage < v);
-
-            if (upper == 0)
-                return 1;
-
-            int low = VoltageTable[upper - 1];
-            int high = VoltageTable[upper];
-
-            double level =
-                5.0 * (upper - 1) + 5.0 * (voltage - low) / (high - low);
-
-            return Math.Max(1, (int)Math.Round(level));
-        }
-
         // 명령을 주고받는 인터페이스인지 확인 (사용 페이지 FF02, 17바이트)
-        internal static bool IsCommandInterface(SafeFileHandle handle)
+        private static bool IsCommandInterface(SafeFileHandle handle)
         {
             if (!HidD_GetPreparsedData(handle, out IntPtr data))
                 return false;
@@ -217,8 +184,8 @@ namespace PCInfo
 
                 return HidP_GetCaps(data, caps) == HidpStatusSuccess &&
                     caps[1] == 0xFF02 &&
-                    caps[2] == ReportLength &&
-                    caps[3] == ReportLength;
+                    caps[2] == LofreeProtocol.ReportLength &&
+                    caps[3] == LofreeProtocol.ReportLength;
             }
             finally
             {
@@ -226,7 +193,7 @@ namespace PCInfo
             }
         }
 
-        internal static IEnumerable<string> GetDevicePaths()
+        private static IEnumerable<string> GetDevicePaths()
         {
             // GUID_DEVINTERFACE_HID
             var hidGuid = new Guid("4D1E55B2-F16F-11CF-88CB-001111000030");
@@ -248,10 +215,10 @@ namespace PCInfo
                 p => p.Contains(id, StringComparison.OrdinalIgnoreCase)));
         }
 
-        internal const uint GenericReadWrite = 0xC0000000;
-        internal const uint ShareReadWrite = 3;
-        internal const uint OpenExisting = 3;
-        internal const uint FlagOverlapped = 0x40000000;
+        private const uint GenericReadWrite = 0xC0000000;
+        private const uint ShareReadWrite = 3;
+        private const uint OpenExisting = 3;
+        private const uint FlagOverlapped = 0x40000000;
         private const int HidpStatusSuccess = 0x00110000;
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
@@ -264,7 +231,7 @@ namespace PCInfo
             [Out] char[] buffer, uint length, uint flags);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        internal static extern SafeFileHandle CreateFileW(
+        private static extern SafeFileHandle CreateFileW(
             string path, uint access, uint share, IntPtr security,
             uint disposition, uint flags, IntPtr template);
 

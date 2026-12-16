@@ -1,13 +1,18 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using PCInfo.Core;
+using PCInfo.Core.Metrics;
 
-namespace PCInfo
+namespace PCInfo.Windows
 {
     // Windows가 장치 속성에 저장해 둔 블루투스 기기의 배터리 잔량을 읽는다.
     // (설정 > 장치 화면에 표시되는 값과 같은 속성)
-    internal static partial class BluetoothBatteryReader
+    public sealed partial class BluetoothDeviceProvider : IDeviceProvider
     {
+        public string Id => "device.bluetooth";
+        public TimeSpan DefaultInterval => TimeSpan.FromSeconds(1);
+
         // BTHENUM: 일반 블루투스, BTHLE/BTHLEDEVICE: 저전력 블루투스(BLE)
         private static readonly string[] Enumerators =
             { "BTHENUM", "BTHLE", "BTHLEDEVICE" };
@@ -32,13 +37,20 @@ namespace PCInfo
         [GeneratedRegex(@"[&_]([0-9A-F]{12})(?:_C[0-9A-F]{8}$|\\)", RegexOptions.IgnoreCase)]
         private static partial Regex ServiceNodeRegex();
 
-        public static List<WirelessDevice> Read()
+        private const string IdPrefix = "bt:";
+
+        // 기기와 통신하지 않고 Windows가 저장한 값만 읽으므로, 고르지 않은 기기도
+        // 돌려준다. 유선 Xbox와 정확히 합치려면 전체 목록이 필요하다.
+        public IReadOnlyList<WirelessDevice> Read(IReadOnlySet<string>? allowedIds)
         {
+            if (allowedIds != null && !allowedIds.Any(id => id.StartsWith(IdPrefix)))
+                return [];
+
             var names = new Dictionary<string, string>();
             var connected = new HashSet<string>();
             var levels = new Dictionary<string, int>();
 
-            foreach (string id in Enumerators.SelectMany(GetDeviceIds))
+            foreach (string id in Enumerators.SelectMany(PnpDevices.GetPresentIds))
             {
                 Match deviceMatch = DeviceNodeRegex().Match(id);
                 Match match = deviceMatch.Success
@@ -68,34 +80,14 @@ namespace PCInfo
 
             return names
                 .Select(n => new WirelessDevice(
+                    IdPrefix + n.Key,
                     n.Value,
                     ConnectionType.Bluetooth,
                     levels.TryGetValue(n.Key, out int level) ? level : null,
                     connected.Contains(n.Key)))
                 // 연결도 안 되어 있고 배터리 값도 없는 기기는 표시할 내용이 없다
                 .Where(d => d.IsConnected || d.Level != null)
-                .OrderByDescending(d => d.IsConnected)
-                .ThenBy(d => d.Name)
                 .ToList();
-        }
-
-        // 지금 존재하는 장치의 ID 목록
-        internal static string[] GetDeviceIds(string enumerator)
-        {
-            const uint flags = 0x1 | 0x100; // FILTER_ENUMERATOR | FILTER_PRESENT
-
-            if (CM_Get_Device_ID_List_SizeW(
-                    out uint length, enumerator, flags) != CrSuccess)
-                return [];
-
-            var buffer = new char[length];
-
-            if (CM_Get_Device_ID_ListW(
-                    enumerator, buffer, length, flags) != CrSuccess)
-                return [];
-
-            return new string(buffer).Split(
-                '\0', StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static byte[]? GetProperty(uint node, DevPropKey key)
@@ -119,14 +111,6 @@ namespace PCInfo
 
         [StructLayout(LayoutKind.Sequential)]
         private readonly record struct DevPropKey(Guid FormatId, uint PropertyId);
-
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        private static extern int CM_Get_Device_ID_List_SizeW(
-            out uint length, string filter, uint flags);
-
-        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        private static extern int CM_Get_Device_ID_ListW(
-            string filter, [Out] char[] buffer, uint length, uint flags);
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         private static extern int CM_Locate_DevNodeW(

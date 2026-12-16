@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
+using PCInfo.Core;
 
-namespace PCInfo
+namespace PCInfo.App
 {
     // 화면 전체에서 쓰는 색상과 글꼴
     internal static class Theme
@@ -121,6 +122,9 @@ namespace PCInfo
 
         public void SetPercent(double value)
         {
+            if (percent == value)
+                return;
+
             percent = value;
             Invalidate();
         }
@@ -164,7 +168,9 @@ namespace PCInfo
                 $"{device.Name}, {ConnectionText}, {StatusText}, 배터리 {LevelText}";
         }
 
-        private string ConnectionText => device.Connection switch
+        private string ConnectionText => GetConnectionText(device.Connection);
+
+        public static string GetConnectionText(ConnectionType connection) => connection switch
         {
             ConnectionType.Wired => "유선",
             ConnectionType.Dongle => "무선 · 2.4GHz",

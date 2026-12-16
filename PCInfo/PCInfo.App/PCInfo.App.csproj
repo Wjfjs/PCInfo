@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>PCInfo</AssemblyName>
+    <ApplicationIcon>PCInfo.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PCInfo.Core\PCInfo.Core.csproj" />
+    <ProjectReference Include="..\PCInfo.Windows\PCInfo.Windows.csproj" />
+  </ItemGroup>
+
+</Project>

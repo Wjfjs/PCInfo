@@ -14,59 +14,51 @@ PCInfo는 Windows PC의 사양, CPU·RAM 사용률, 무선 기기의 배터리�
 
 GPU 사용률, 온도, 기록 저장, 알림은 지원하지 않는다.
 
-**실행 환경:** Windows, .NET 10 (`net10.0-windows`). NuGet 패키지는 `System.Management`(WMI)와 `System.Diagnostics.PerformanceCounter` 두 개를 쓴다. 관리자 권한은 요구하지 않는다.
+**실행 환경:** Windows, .NET 10 (`net10.0-windows`). 실행에 필요한 NuGet 패키지는 `System.Management`(WMI) 하나다. 관리자 권한은 요구하지 않는다.
 
 ## 2. 구조
 
 ```mermaid
-flowchart TD
-    subgraph App["PCInfo.App"]
-        Form1["Form1<br/>화면 구성, 타이머"]
-        Ui["UiControls"]
-    end
+flowchart LR
     subgraph Windows["PCInfo.Windows"]
-        Monitor["WirelessDeviceMonitor<br/>기기 목록 합치기, 유선 Xbox 감지"]
-        Bt["BluetoothBatteryReader"]
-        Lofree["LofreeBatteryReader"]
-        Protocol["LofreeProtocol<br/>보고서 만들기와 해석"]
-        Usage["UsageReader"]
-        Sys["SystemInfoReader"]
+        Sensors["CpuProvider<br/>MemoryProvider"]
+        Devices["BluetoothDeviceProvider<br/>LofreeDeviceProvider<br/>XboxWiredDeviceProvider"]
+        Sys["SystemInfoReader<br/>(WMI)"]
     end
-    Wmi["WMI"]
-    Perf["성능 카운터"]
-    Cfg["cfgmgr32<br/>장치 목록과 속성"]
-    Hid["HID 장치<br/>Hypace 동글 또는 케이블"]
+    subgraph Core["PCInfo.Core"]
+        Scheduler["Scheduler<br/>주기, 일시 정지, 실패 격리"]
+        Store["MetricStore<br/>최신 값"]
+    end
+    Form1["PCInfo.App<br/>Form1"]
 
-    Form1 --> Ui
-    Form1 --> Monitor
-    Form1 --> Usage
-    Form1 --> Sys
-    Monitor --> Bt
-    Monitor --> Lofree
-    Lofree --> Protocol
-    Usage --> Perf
-    Sys --> Wmi
-    Bt --> Cfg
-    Lofree --> Cfg
-    Lofree --> Hid
+    Scheduler -- "주기마다 호출" --> Sensors
+    Scheduler -- "주기마다 호출" --> Devices
+    Scheduler -- "결과 반영" --> Store
+    Store -- "Changed" --> Form1
+    Form1 -- "표시할 항목, 일시 정지" --> Scheduler
+    Form1 -- "시작, 새로고침" --> Sys
 ```
 
-`PCInfo.Core`는 그림에서 뺐다. 나머지 프로젝트가 모두 참조하고, Core는 아무것도 참조하지 않는다.
+값을 읽는 쪽(공급자)과 보여주는 쪽(화면)은 서로를 모르고 `MetricStore`로만 이어진다. 나머지 프로젝트가 모두 참조하고, Core는 아무것도 참조하지 않는다.
 
 | 프로젝트 | 파일 | 책임 |
 |---|---|---|
 | `PCInfo.Core` | `WirelessDevice.cs`, `SystemInfo.cs` | 화면과 조회 코드가 함께 쓰는 모델 |
+| | `Metrics/` | 공급자 인터페이스, `Scheduler`, `MetricStore` |
+| | `DeviceMerger.cs` | 공급자들이 찾은 기기의 중복 제거와 정렬 |
 | | `ByteFormat.cs` | 용량을 읽기 쉬운 단위로 변환 |
 | | `Logging/` | 크기와 개수를 제한하는 파일 로그 |
 | | `Settings/` | 설정 모델, JSON 변환, 이전 버전 변환. **아직 프로그램에서 쓰지 않는다** |
-| `PCInfo.Windows` | `UsageReader.cs` | CPU 사용률과 사용 가능한 RAM (성능 카운터) |
+| `PCInfo.Windows` | `CpuProvider.cs` | CPU 사용률 (`GetSystemTimes`) |
+| | `MemoryProvider.cs` | RAM 사용량 (`GlobalMemoryStatusEx`) |
 | | `SystemInfoReader.cs` | PC 사양과 디스크 (WMI) |
-| | `WirelessDeviceMonitor.cs` | 무선 기기 조회 결과 합치기와 정렬 |
-| | `BluetoothBatteryReader.cs` | 블루투스 기기의 이름, 연결 여부, 배터리 |
-| | `LofreeBatteryReader.cs` | Lofree Hypace와의 HID 통신, 절전 판단 |
+| | `PnpDevices.cs` | Windows 장치 목록 조회 |
+| | `XboxWiredDeviceProvider.cs` | 케이블로 연결한 Xbox 컨트롤러 |
+| | `BluetoothDeviceProvider.cs` | 블루투스 기기의 이름, 연결 여부, 배터리 |
+| | `LofreeDeviceProvider.cs` | Lofree Hypace와의 HID 통신, 절전 판단 |
 | | `LofreeProtocol.cs` | Hypace 보고서를 만들고 해석. 장치와 통신하지 않는다 |
-| `PCInfo.App` | `Program.cs` | 진입점, 로그 시작, 처리되지 않은 오류 기록 |
-| | `Form1.cs` | 화면 배치, 타이머 |
+| `PCInfo.App` | `Program.cs` | 진입점, **공급자 등록**, 로그 시작, 처리되지 않은 오류 기록 |
+| | `Form1.cs` | 화면 배치, 값 표시, 조회 일시 정지 판단 |
 | | `UiControls.cs` | 색상과 글꼴(`Theme`), 직접 그리는 컨트롤 |
 | | `Form1.Designer.cs` | 템플릿이 만든 파일. `InitializeComponent`는 호출하지 않는다 |
 | `PCInfo.Tests` | | Core와 Windows의 단위 테스트 |
@@ -92,35 +84,34 @@ record WirelessDevice(
 
 ### 스레드
 
-- **UI 스레드:** 화면 갱신과 성능 카운터 조회.
-- **백그라운드(`Task.Run`):** WMI 조회와 무선 기기 조회. 응답이 늦어도 창이 멈추지 않는다.
+- **조회 스레드(`PCInfo.Scheduler`):** 모든 공급자를 하나씩 차례로 실행한다. 공급자는 동시에 호출되지 않으므로 상태를 필드에 저장해도 잠금이 필요 없다.
+- **UI 스레드:** `MetricStore`의 값을 화면에 그리기만 한다.
+- **백그라운드(`Task.Run`):** 시작할 때와 새로고침할 때의 WMI 조회.
 
-창이 열리면 두 타이머를 시작하고 전체 정보를 한 번 조회한다. 새로고침 버튼도 같은 전체 조회를 실행한다.
-
-### 무선 기기 갱신
+### 조회와 표시
 
 ```mermaid
 sequenceDiagram
-    participant T as 타이머 (1초)
+    participant S as Scheduler
+    participant P as 공급자들
+    participant M as MetricStore
     participant F as Form1
-    participant M as WirelessDeviceMonitor
 
-    T->>F: UpdateBatteryAsync
-    alt 이전 조회가 진행 중
-        F-->>T: 건너뜀
-    else
-        F->>M: Read (백그라운드)
-        M-->>F: 기기 목록
-        alt 이전 목록과 같음
-            F-->>T: 화면을 그대로 둠
-        else
-            F->>F: DeviceRow를 새로 만듦
-        end
+    loop 때가 된 공급자마다
+        S->>P: Sample / Read
+        P-->>S: 값 또는 예외
+    end
+    S->>M: 결과를 한 번에 반영
+    alt 바뀐 값이 있음
+        M->>F: Changed (조회 스레드)
+        F->>F: BeginInvoke로 한 번만 예약해 그림
     end
 ```
 
-- `isUpdatingBattery`로 조회가 겹치지 않게 한다. `LofreeBatteryReader`는 정적 필드에 상태를 저장하고 잠금을 쓰지 않으므로, **이 보장이 없으면 안전하지 않다.**
-- 레코드의 값 비교로 바뀐 것이 있을 때만 다시 그린다. 매초 조회해도 화면이 깜빡이지 않는다.
+- **표시하는 항목만 조회한다.** 화면이 `SetDisplayed`로 알려준 항목의 공급자만 실행한다.
+- **함께 깨어난다.** 실행 시각을 주기의 배수에 맞춰, 주기가 같은 공급자는 한 번에 실행된다.
+- **보는 사람이 없으면 멈춘다.** 최소화, 화면 잠금, 절전 중에는 조회 스레드가 완전히 대기하고, 돌아오면 바로 한 번 읽는다.
+- 기기 목록의 내용이 같으면 이전 목록 객체를 그대로 쓴다. 화면은 객체가 바뀌었을 때만 줄을 다시 만들어 깜빡이지 않는다.
 
 ## 4. 무선 기기 감지
 
@@ -183,6 +174,8 @@ stateDiagram-v2
 
 케이블로 꽂으면 블루투스와 별개인 USB 장치로 나타난다. USB 장치 목록에서 Xbox One·Series 컨트롤러의 PID를 찾고, 이름이 `Xbox`로 시작하면서 연결이 끊긴 블루투스 항목을 유선 항목으로 바꾼다. 그런 항목이 없으면 새로 추가한다.
 
+중복 제거는 `DeviceMerger`가 하며, 대상 이름은 공급자가 `BluetoothNamePrefix`로 알려준다.
+
 이 방식으로는 잔량을 알 수 없어 "USB 전원"으로 표시한다. 유선 전용인 Xbox 360 컨트롤러(`028E`)는 제외한다.
 
 ### 4.4 정렬
@@ -201,21 +194,22 @@ stateDiagram-v2
 
 | 상황 | 동작 |
 |---|---|
-| 성능 카운터 초기화 실패 | 메시지 상자를 띄우고 "측정 오류" 표시. 나머지 기능은 계속 동작 |
+| 공급자 하나가 실패 | 사용률은 "—"로 표시하고, 기기는 목록에서 뺀다. 다른 공급자는 계속 동작한다. 연속 실패하면 조회 간격을 두 배씩 최대 5분까지 늘린다 |
 | WMI 조회 실패 | 시스템 카드에 오류 표시 |
 | Hypace 조회 중 동글이 뽑힘 | 로그에 남기고 다음 장치 확인. 다음 주기에 다시 조회 |
-| 그 밖의 무선 기기 조회 실패 | 무선 기기 카드에 오류 표시. 다음 주기에 다시 조회 |
 | 블루투스 속성 하나를 읽지 못함 | 값이 없는 것으로 처리 |
 | 처리되지 않은 예외 | 로그에 남기고 기본 오류 창 표시 |
 
-위의 오류는 블루투스 속성 실패를 빼고 모두 `%LOCALAPPDATA%\PCInfo\logs\pcinfo.log`에 기록한다. 파일은 약 512KB마다 교체하고 최대 3개를 보관한다. 매초 조회가 계속 실패해도 같은 내용은 연달아 기록하지 않는다.
+위의 오류는 블루투스 속성 실패를 빼고 모두 `%LOCALAPPDATA%\PCInfo\logs\pcinfo.log`에 기록한다. 파일은 약 512KB마다 교체하고 최대 3개를 보관한다. 공급자가 계속 실패하면 첫 번째만 기록하고, 같은 내용은 연달아 기록하지 않는다.
 
 ## 7. 주요 설계 결정
 
 | 결정 | 이유 | 대가 |
 |---|---|---|
 | 블루투스 배터리를 `cfgmgr32`로 조회 | 추가 패키지가 필요 없고 약 15ms 이내로 끝난다. PowerShell `Get-PnpDeviceProperty`는 전체 조회에 2분 넘게 걸렸다 | P/Invoke 선언을 직접 관리해야 한다 |
-| 장치 변경 알림 대신 1초 주기 조회 | 조회가 가볍고, 동글 뒤의 마우스 절전은 USB 장치 변경으로 나타나지 않는다 | CPU 코어 하나의 약 3%를 쓴다 |
+| 장치 변경 알림 대신 1초 주기 조회 | 조회가 가볍고, 동글 뒤의 마우스 절전은 USB 장치 변경으로 나타나지 않는다 | 창이 보이는 동안 CPU를 조금 계속 쓴다 ([측정값](PERFORMANCE.md)) |
+| 모든 공급자를 스레드 하나에서 실행 | 깨어나는 횟수가 줄고 공급자에 잠금이 필요 없다 | 느린 공급자가 다른 값의 갱신을 늦춘다 |
+| CPU를 `GetSystemTimes`로 계산 | 성능 카운터 초기화가 필요 없어 빨리 시작한다 | 작업 관리자와 계산 방식이 달라 값이 조금 다를 수 있다 |
 | Hypace 잔량은 30초마다 조회 | 천천히 변하는 값이라 마우스와의 통신을 줄인다 | 충전 상태가 최대 30초 늦게 반영될 수 있다 |
 | 절전을 30분까지 연결 상태로 취급 | 몇 초마다 강조와 순서가 바뀌는 것을 막는다 | 전원을 꺼도 최대 30분은 "절전 중"으로 보인다 |
 | 정보를 텍스트 상자 대신 카드로 표시 | 창이 열릴 때 글자가 전부 선택되던 문제를 없애고 읽기 쉽게 한다 | 글자를 드래그해 복사할 수 없다 |
@@ -229,13 +223,21 @@ stateDiagram-v2
 - Xbox 컨트롤러가 여러 대면, 유선으로 꽂은 것과 다른 컨트롤러의 블루투스 항목이 유선으로 바뀔 수 있다.
 - 블루투스 잔량은 Windows가 저장한 값이라, 연결 직후에는 정확하지 않을 수 있다.
 - `DeviceRow`에 접근성 이름을 지정했지만, UI 자동화로 조회하면 이름이 비어 있다. 화면 읽기 프로그램에서 읽히지 않을 수 있다.
-- 자동 테스트는 Hypace 보고서 해석, 기기 목록 합치기, 설정 변환, 로그, 용량 표시만 다룬다. 화면과 실제 장치 통신은 직접 실행해 확인해야 한다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
+- 자동 테스트는 조회 일정, CPU·RAM 계산, Hypace 보고서 해석, 기기 목록 합치기, 설정 변환, 로그, 용량 표시만 다룬다. 화면, 실제 장치 통신, 화면 잠금과 절전 때의 일시 정지는 직접 실행해 확인해야 한다. 배터리 부족과 충전 중 화면은 가상 데이터로만 확인했다.
 
-## 9. 새 기기 추가하기
+## 9. 새 항목 추가하기
 
-1. `PCInfo.Windows`의 `<제조사>BatteryReader.cs`에 `List<WirelessDevice>`를 반환하는 정적 `Read()`를 만든다. 기기가 없으면 빈 목록을 반환하고, 연결 해제로 생기는 예외는 안에서 처리한다.
-2. `WirelessDeviceMonitor.Read()`에서 결과를 합친다.
-3. 같은 기기가 블루투스로도 잡힌다면 중복 처리를 추가한다.
+**무선 기기**
+
+1. `PCInfo.Windows`에 `IDeviceProvider`를 구현한다. 기기가 없으면 빈 목록을 반환하고, 연결 해제로 생기는 예외는 안에서 처리한다.
+2. `Program.cs`의 기기 공급자 목록에 등록한다.
+3. 유선으로 꽂은 기기가 블루투스로도 잡힌다면 `BluetoothNamePrefix`를 지정한다.
 4. 새 연결 방식이면 `ConnectionType`과 `DeviceRow`의 표시 문구, 색상을 추가한다.
 
-모든 조회는 한 번에 차례로 실행되므로, 응답이 느린 기기는 전체 갱신을 늦춘다. 짧은 시간 제한을 두고, 자주 바뀌지 않는 값은 조회 간격을 늘린다.
+**숫자 값(센서)**
+
+1. `PCInfo.Windows`에 `ISensorProvider`를 구현하고, 제공할 항목을 `Metrics`에 선언한다.
+2. `Program.cs`의 센서 공급자 목록에 등록한다.
+3. `Form1`의 `SetDisplayed` 목록에 항목 ID를 넣고 `Render`에서 표시한다.
+
+공급자는 차례로 실행되므로 짧은 시간 제한을 두고, 자주 바뀌지 않는 값은 `DefaultInterval`을 늘린다.

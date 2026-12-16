@@ -10,13 +10,8 @@ namespace PCInfo.Windows
 
         public static SystemInfo Read()
         {
-            ulong.TryParse(
-                GetValue("Win32_ComputerSystem", "TotalPhysicalMemory"),
-                out ulong ramBytes);
-
             return new SystemInfo(
                 GetValue("Win32_Processor", "Name"),
-                ramBytes,
                 GetValues("Win32_VideoController", "Name"),
                 GetValue("Win32_OperatingSystem", "Caption"),
                 GetValue("Win32_OperatingSystem", "Version"),

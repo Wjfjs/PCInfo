@@ -1,4 +1,6 @@
 using PCInfo.Core.Logging;
+using PCInfo.Core.Metrics;
+using PCInfo.Windows;
 
 namespace PCInfo.App
 {
@@ -29,7 +31,21 @@ namespace PCInfo.App
             ApplicationConfiguration.Initialize();
 
             Log.Info("프로그램 시작");
-            Application.Run(new Form1());
+
+            // 새 센서나 기기를 추가할 때는 여기에 등록한다
+            var store = new MetricStore();
+            using (var scheduler = new Scheduler(
+                store,
+                [new CpuProvider(), new MemoryProvider()],
+                [
+                    new BluetoothDeviceProvider(),
+                    new LofreeDeviceProvider(),
+                    new XboxWiredDeviceProvider()
+                ]))
+            {
+                Application.Run(new Form1(store, scheduler));
+            }
+
             Log.Info("프로그램 종료");
         }
     }

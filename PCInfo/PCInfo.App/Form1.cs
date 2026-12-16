@@ -1,6 +1,8 @@
 using PCInfo.Core;
 using PCInfo.Core.Logging;
+using PCInfo.Core.Metrics;
 using PCInfo.Windows;
+using Microsoft.Win32;
 
 namespace PCInfo.App
 {
@@ -23,24 +25,25 @@ namespace PCInfo.App
 
         private readonly Button refreshButton;
 
-        // 성능 측정 객체
-        private UsageReader? usageReader;
+        // 최신 값과 조회 일정
+        private readonly MetricStore store;
+        private readonly Scheduler scheduler;
 
-        // 자동 갱신 타이머
-        private readonly System.Windows.Forms.Timer updateTimer;
-        private readonly System.Windows.Forms.Timer batteryTimer;
-
-        // 배터리 조회가 겹치지 않도록 하는 플래그
-        private bool isUpdatingBattery;
+        // 화면 갱신이 이미 예약되어 있는지 (0 또는 1)
+        private int renderPending;
 
         // 화면에 표시 중인 기기 목록 (바뀌었을 때만 다시 그린다)
-        private List<WirelessDevice>? shownDevices;
+        private IReadOnlyList<WirelessDevice>? shownDevices;
 
-        // 전체 RAM 용량
-        private ulong totalRamBytes;
+        // 아무도 화면을 보지 않는 상태
+        private bool isSessionLocked;
+        private bool isSuspended;
 
-        public Form1()
+        public Form1(MetricStore store, Scheduler scheduler)
         {
+            this.store = store;
+            this.scheduler = scheduler;
+
             SuspendLayout();
 
             // 기본 폼
@@ -66,7 +69,11 @@ namespace PCInfo.App
                 Cursor = Cursors.Hand
             };
             refreshButton.FlatAppearance.BorderSize = 0;
-            refreshButton.Click += async (s, e) => await RefreshAllAsync();
+            refreshButton.Click += async (s, e) =>
+            {
+                scheduler.RequestRefresh();
+                await RefreshSystemInfoAsync();
+            };
 
             var layout = new TableLayoutPanel
             {
@@ -102,34 +109,59 @@ namespace PCInfo.App
 
             ResumeLayout(true);
 
-            // 성능 카운터 초기화
-            InitializePerformanceCounters();
-
-            // 1초마다 사용률 갱신
-            updateTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-            updateTimer.Tick += (s, e) => UpdateUsage();
-
-            // 1초마다 무선 기기 상태 갱신
-            batteryTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-            batteryTimer.Tick += async (s, e) => await UpdateBatteryAsync();
-
             // 프로그램 실행 시 정보 조회
             Load += async (s, e) =>
             {
-                updateTimer.Start();
-                batteryTimer.Start();
-                await RefreshAllAsync();
+                store.Changed += RequestRender;
+                SystemEvents.SessionSwitch += OnSessionSwitch;
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+                scheduler.SetDisplayed(
+                    [
+                        CpuProvider.Load,
+                        MemoryProvider.Load, MemoryProvider.Used, MemoryProvider.Total
+                    ],
+                    showDevices: true);
+                scheduler.Start();
+
+                await RefreshSystemInfoAsync();
             };
 
-            // 프로그램 종료 시 리소스 정리
+            // 최소화하면 조회를 멈춘다
+            Resize += (s, e) => UpdatePaused();
+
+            // SystemEvents는 정적 이벤트이므로 반드시 해제해야 한다
             FormClosed += (s, e) =>
             {
-                updateTimer.Dispose();
-                batteryTimer.Dispose();
-
-                usageReader?.Dispose();
+                store.Changed -= RequestRender;
+                SystemEvents.SessionSwitch -= OnSessionSwitch;
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             };
         }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock)
+                isSessionLocked = true;
+            else if (e.Reason == SessionSwitchReason.SessionUnlock)
+                isSessionLocked = false;
+
+            UpdatePaused();
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Suspend)
+                isSuspended = true;
+            else if (e.Mode == PowerModes.Resume)
+                isSuspended = false;
+
+            UpdatePaused();
+        }
+
+        private void UpdatePaused() => scheduler.SetPaused(
+            isSessionLocked || isSuspended ||
+            WindowState == FormWindowState.Minimized);
 
         private static Label CreateLabel(
             string text, Font font, int height, Color? color = null)
@@ -195,14 +227,14 @@ namespace PCInfo.App
             string text, Font font, int height, Color? color = null) =>
             CreateLabel(text, font, LogicalToDeviceUnits(height), color);
 
-        // 전체 정보 새로고침
-        private async Task RefreshAllAsync()
+        // 사양과 디스크 정보 새로고침
+        private async Task RefreshSystemInfoAsync()
         {
             refreshButton.Enabled = false;
 
             try
             {
-                await Task.WhenAll(LoadPCInfoAsync(), UpdateBatteryAsync());
+                await LoadPCInfoAsync();
             }
             finally
             {
@@ -210,108 +242,69 @@ namespace PCInfo.App
             }
         }
 
-        // 성능 카운터 초기화
-        private void InitializePerformanceCounters()
+        // 값이 바뀌었다는 알림. 조회 스레드에서 호출된다.
+        // 화면이 바쁠 때 갱신이 쌓이지 않도록 한 번만 예약한다.
+        private void RequestRender()
         {
-            try
-            {
-                usageReader = new UsageReader();
-            }
-            catch (Exception ex)
-            {
-                Log.Error("성능 카운터를 초기화하지 못했습니다.", ex);
-
-                cpuUsageLabel.Text = "측정 오류";
-                ramUsageLabel.Text = "측정 오류";
-
-                MessageBox.Show(
-                    $"오류 종류: {ex.GetType().Name}\n" +
-                    $"오류 내용: {ex.Message}\n\n" +
-                    $"상세 정보:\n{ex}"
-                );
-            }
-        }
-
-        // CPU 및 RAM 사용률 갱신
-        private void UpdateUsage()
-        {
-            if (usageReader == null)
+            if (Interlocked.Exchange(ref renderPending, 1) == 1)
                 return;
 
             try
             {
-                // CPU 사용률
-                double cpuUsage = usageReader.ReadCpuPercent();
-
-                cpuUsageLabel.Text = $"{cpuUsage:F1}%";
-                cpuBar.SetPercent(cpuUsage);
-
-                // RAM 사용률
-                if (totalRamBytes > 0)
+                BeginInvoke(() =>
                 {
-                    double totalMB = totalRamBytes / 1024.0 / 1024.0;
+                    Volatile.Write(ref renderPending, 0);
 
-                    double usedMB =
-                        totalMB - usageReader.ReadAvailableMemoryMB();
-
-                    double ramUsage =
-                        Math.Clamp(usedMB / totalMB * 100, 0, 100);
-
-                    ramUsageLabel.Text = $"{ramUsage:F1}%";
-                    ramDetailLabel.Text =
-                        $"{usedMB / 1024:N1} GB 사용 중 / 전체 {totalMB / 1024:N1} GB";
-                    ramBar.SetPercent(ramUsage);
-                }
+                    if (!IsDisposed)
+                        Render(store.Current);
+                });
             }
-            catch (Exception ex)
+            catch (InvalidOperationException)
             {
-                Log.Error("사용률을 조회하지 못했습니다.", ex);
-
-                cpuUsageLabel.Text = "측정 오류";
-                cpuNameLabel.Text = ex.Message;
+                // 창이 닫히는 중
             }
         }
 
-        // 무선 기기 배터리 갱신
-        private async Task UpdateBatteryAsync()
+        private void Render(MetricSnapshot snapshot)
         {
-            if (isUpdatingBattery)
+            RenderUsage(snapshot, CpuProvider.Load, cpuUsageLabel, cpuBar);
+            RenderUsage(snapshot, MemoryProvider.Load, ramUsageLabel, ramBar);
+
+            if (snapshot.Values.GetValueOrDefault(MemoryProvider.Used) is { } used &&
+                snapshot.Values.GetValueOrDefault(MemoryProvider.Total) is { } total)
+            {
+                ramDetailLabel.Text =
+                    $"{ByteFormat.Format((ulong)used)} 사용 중 / " +
+                    $"전체 {ByteFormat.Format((ulong)total)}";
+            }
+
+            if (snapshot.Devices is { } devices)
+                RenderDevices(devices);
+        }
+
+        private static void RenderUsage(
+            MetricSnapshot snapshot, string id, Label label, MeterBar bar)
+        {
+            // 아직 읽지 않았으면 "측정 중..."을 그대로 둔다
+            if (!snapshot.Values.TryGetValue(id, out double? value))
                 return;
 
-            isUpdatingBattery = true;
+            label.Text = value is { } percent ? $"{percent:F1}%" : "—";
+            bar.SetPercent(value ?? 0);
+        }
 
-            try
-            {
-                // 화면이 멈추지 않도록 백그라운드에서 조회
-                var devices = await Task.Run(WirelessDeviceMonitor.Read);
+        private void RenderDevices(IReadOnlyList<WirelessDevice> devices)
+        {
+            if (ReferenceEquals(devices, shownDevices))
+                return;
 
-                if (IsDisposed ||
-                    (shownDevices != null && devices.SequenceEqual(shownDevices)))
-                    return;
+            shownDevices = devices;
 
-                shownDevices = devices;
+            deviceCountLabel.Text = devices.Count == 0
+                ? "표시할 무선 기기가 없습니다."
+                : $"{devices.Count(d => d.IsConnected)}대 연결됨 / 전체 {devices.Count}대";
 
-                deviceCountLabel.Text = devices.Count == 0
-                    ? "표시할 무선 기기가 없습니다."
-                    : $"{devices.Count(d => d.IsConnected)}대 연결됨 / 전체 {devices.Count}대";
-
-                ReplaceItems(deviceList, devices.Select(d => new DeviceRow(d)));
-            }
-            catch (Exception ex)
-            {
-                Log.Error("무선 기기를 조회하지 못했습니다.", ex);
-
-                if (IsDisposed)
-                    return;
-
-                shownDevices = null;
-                ReplaceItems(deviceList, []);
-                deviceCountLabel.Text = "배터리 조회 오류: " + ex.Message;
-            }
-            finally
-            {
-                isUpdatingBattery = false;
-            }
+            ReplaceItems(deviceList, devices.Select(d => new DeviceRow(d)));
         }
 
         // PC 정보 조회
@@ -324,11 +317,7 @@ namespace PCInfo.App
                 if (IsDisposed)
                     return;
 
-                totalRamBytes = info.RamBytes;
                 cpuNameLabel.Text = info.Cpu;
-
-                if (totalRamBytes == 0)
-                    ramUsageLabel.Text = "정보 없음";
 
                 var system = new List<Control>();
 
@@ -340,9 +329,6 @@ namespace PCInfo.App
 
                 ReplaceItems(systemList, system);
                 ReplaceItems(diskList, info.Disks.SelectMany(CreateDiskItems));
-
-                // 다음 타이머를 기다리지 않고 바로 사용률 표시
-                UpdateUsage();
             }
             catch (Exception ex)
             {

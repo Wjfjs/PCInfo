@@ -122,6 +122,9 @@ namespace PCInfo.App
 
         public void SetPercent(double value)
         {
+            if (percent == value)
+                return;
+
             percent = value;
             Invalidate();
         }

@@ -2,13 +2,17 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using PCInfo.Core;
 using PCInfo.Core.Logging;
+using PCInfo.Core.Metrics;
 
 namespace PCInfo.Windows
 {
     // Lofree Hypace 마우스의 배터리를 2.4GHz 동글(또는 유선 연결)에서 읽는다.
     // 보고서의 형식은 LofreeProtocol이 맡는다.
-    internal static class LofreeBatteryReader
+    public sealed class LofreeDeviceProvider : IDeviceProvider
     {
+        public string Id => "device.lofree";
+        public TimeSpan DefaultInterval => TimeSpan.FromSeconds(1);
+
         private const string DeviceName = "Lofree Hypace";
 
         // 케이블을 꽂으면 마우스가 동글과 다른 PID로 나타나므로
@@ -23,14 +27,14 @@ namespace PCInfo.Windows
         // 전원 꺼짐을 구분할 수 없다. 마지막 응답 후 이 시간까지는 절전으로 본다.
         private static readonly TimeSpan SleepLimit = TimeSpan.FromMinutes(30);
 
-        // 마지막으로 읽은 상태. Read는 한 번에 하나씩만 호출된다.
-        private static int? lastLevel;
-        private static bool lastCharging;
-        private static ConnectionType lastConnection;
-        private static DateTime lastLevelTime = DateTime.MinValue;
-        private static DateTime lastOnlineTime = DateTime.MinValue;
+        // 마지막으로 읽은 상태
+        private int? lastLevel;
+        private bool lastCharging;
+        private ConnectionType lastConnection;
+        private DateTime lastLevelTime = DateTime.MinValue;
+        private DateTime lastOnlineTime = DateTime.MinValue;
 
-        public static List<WirelessDevice> Read()
+        public IReadOnlyList<WirelessDevice> Read()
         {
             ConnectionType? found = null;
 
@@ -93,7 +97,7 @@ namespace PCInfo.Windows
         }
 
         // 필요할 때만 배터리 잔량을 다시 읽는다
-        private static void UpdateLevel(
+        private void UpdateLevel(
             FileStream stream, ConnectionType connection)
         {
             bool sameConnection = connection == lastConnection;
